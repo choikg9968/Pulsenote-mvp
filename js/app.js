@@ -202,8 +202,9 @@
         (bb.hrv.mean != null ? Math.round(bb.hrv.mean) + ' ms ' + bb.hrvMetric : '—') + ') · 표본 ' + bb.n + '회';
     } else if (bcmp) {
       bBadgeCls = 'calibrating';
-      bBadge = (bcmp.status === 'recalibrating' ? '재보정 중 ' : '보정 중 ') + bcmp.progress + '회';
-      bMain = (bcmp.status === 'recalibrating' ? '재보정 중 ' : calWord) + bcmp.progress + '회';
+      const isRecal = bcmp.status === 'recalibrating';
+      bBadge = (isRecal ? '재보정 중 ' : '보정 중 ') + bcmp.progress + '회';
+      bMain = isRecal ? '기기가 바뀌어 새 기준선을 다시 맞추는 중이에요' : '기준선을 만드는 중이에요';
       bSub = '같은 기기(' + bb.sourceLabel + ')로 ' + bcmp.remaining + '회 더 재면 평소 대비(%)가 보여요';
     } else if (bb.state === 'ready') {
       bBadge = '기준선 준비 완료'; bBadgeCls = 'normal';
@@ -212,7 +213,7 @@
     } else {
       bBadgeCls = 'calibrating';
       bBadge = calWord + bb.progress + '회';
-      bMain = calWord + bb.progress + '회';
+      bMain = '기준선을 만드는 중이에요';
       bSub = '같은 기기로 ' + bb.remaining + '회 더 재면 기준선이 만들어져요';
     }
     const baselineCard =
