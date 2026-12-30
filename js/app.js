@@ -12,6 +12,12 @@
   const Engine = PulseCore.Engine;
   const PPG = PulseCore.PPG;
 
+  /* v1.1.1 실기기 물리 측정용 신호 세기(perf) 1줄 — 숫자일 때만 toFixed(4), 없으면 미표시 */
+  function perfText(perf) {
+    if (typeof perf !== 'number' || !isFinite(perf)) return '';
+    return '신호 세기(perf) ' + perf.toFixed(4) + ' · 기준 ≥ 0.005';
+  }
+
   /* ---------- state ---------- */
   let S = Store.load();
   if (!S) {
@@ -482,6 +488,8 @@
     $('#m-count').textContent = '30';
     $('#m-progress').style.width = '0%';
     $('#m-live-hint').textContent = mode === 'demo' ? '데모 파형을 만드는 중…' : '맥파 신호를 잡는 중…';
+    const perfEl = $('#m-live-perf');
+    if (perfEl) { perfEl.hidden = true; perfEl.textContent = ''; }
     drawWave(null);
 
     if (mode === 'demo') {
@@ -511,6 +519,13 @@
     else if (a.reason === 'too_dark') hint = '화면이 너무 어두워요 — 손가락으로 렌즈를 부드럽게 덮어 주세요';
     else hint = '손가락으로 렌즈와 플래시를 은은하게 덮어 주세요';
     $('#m-live-hint').textContent = hint;
+    /* v1.1.1 측정 중 하단 메타 영역 — 신호 세기(perf) 1줄(작고 은은하게) */
+    const perfEl = $('#m-live-perf');
+    if (perfEl) {
+      const pTxt = perfText(a.perf);
+      perfEl.textContent = pTxt;
+      perfEl.hidden = !pTxt;
+    }
     drawWave(a.filtered);
   }
 
@@ -703,6 +718,7 @@
         beats: a.beats,
         validIntervals: a.validIntervals,
         cv: a.cv,
+        perf: typeof a.perf === 'number' ? a.perf : null,
         quality: a.quality,
         qualityLabel: PPG.QUALITY_LABEL[a.quality],
         source: mode === 'demo' ? 'demo' : 'camera',
@@ -751,6 +767,8 @@
     updateMeasurePanels();
     const isDemo = r.source === 'demo';
     const hrvHtml = r.rmssdOk ? esc(r.rmssd) + '<small>ms</small>' : '—';
+    const perfTxt = perfText(r.perf);
+    const perfHtml = perfTxt ? '<div class="perf-line" id="result-perf">' + esc(perfTxt) + '</div>' : '';
 
     /* v1.1 내 평소 대비 — 같은 기기 기준선 대비 BPM/HRV 변화율 (보정 중이면 보정 N/3회) */
     const B = PulseCore.Baseline;
@@ -793,6 +811,7 @@
           '<span>유효 간격 <b>' + esc(r.validIntervals) + '개</b></span>' +
           '<span>신호 품질 <b>' + esc(r.qualityLabel) + '</b></span>' +
         '</div>' +
+        perfHtml +
       '</div>' +
       baselineHtml +
       (isDemo
@@ -1094,10 +1113,10 @@
       '<section class="notice-card">' +
         '<div class="notice-title"><span aria-hidden="true">ⓘ</span> 비의료 웰니스 고지</div>' +
         '<p class="notice-main">본 앱은 비의료 건강관리(웰니스) 참고용이며, 질병의 진단·치료·예방을 목적으로 하지 않습니다.</p>' +
-        '<p class="tiny">심박 · HRV(간이 RMSSD 추정) 수치는 카메라 맥파를 바탕으로 한 참고용 추정치예요. 같은 자세로 같은 시간에 반복 측정해 추세로 봐 주세요. 2026년 식약처 「의료기기와 개인용 건강관리(웰니스) 제품 판단기준」의 비의료 웰니스 범위(맥박 · 수면 등 모니터링과 생활습관 가이드) 안에서 설계했어요.</p>' +
+        '<p class="tiny">심박 · HRV(간이 RMSSD 추정) 수치는 카메라 맥파를 바탕으로 한 참고용 추정치예요. 같은 자세로 같은 시간에 반복 측정해 추세로 봐 주세요. 2026년 식약처 「의료기기와 개인용 건강관리제품(웰니스) 판단기준」(지침서-0091-03, 2026-02-12 개정)의 비의료 웰니스 범위(맥박 · 수면 등 모니터링과 생활습관 가이드) 안에서 설계했어요.</p>' +
         '<p class="tiny">모든 기록은 이 기기의 브라우저(localStorage)에만 저장되며 외부로 전송되지 않아요. 영상은 저장하지도, 전송하지도 않아요.</p>' +
       '</section>' +
-      '<div class="about tiny">PulseNote v1.1 프로토타입 · 개인 기준선 정규화 · 2026-12-30 · 오프라인 지원 PWA</div>';
+      '<div class="about tiny">PulseNote v1.1.1 프로토타입 · 개인 기준선 정규화 · 2026-12-30 · 오프라인 지원 PWA</div>';
   }
 
   function setDeviceSource(id) {
