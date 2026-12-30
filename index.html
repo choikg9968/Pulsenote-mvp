@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0A0E13">
+  <meta name="description" content="PulseNote — 30초 체크로 오늘의 컨디션 점수와 1줄 행동을 알려주는 비의료 웰니스 프로토타입">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>PulseNote — 오늘의 컨디션·회복 코치</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <div id="app" class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18"><path d="M2 12h4l2.2-6 3.2 12 2.6-9 1.6 3H22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <div class="brand-text">
+          <div class="brand-name">PulseNote</div>
+          <div class="brand-sub">오늘의 컨디션·회복 코치</div>
+        </div>
+      </div>
+      <span class="pill pill-soft" id="top-pill">비의료 웰니스</span>
+    </header>
+
+    <main id="main">
+      <!-- 홈 -->
+      <section class="view" id="view-home" data-view="home" aria-label="홈"></section>
+
+      <!-- 측정 -->
+      <section class="view" id="view-measure" data-view="measure" aria-label="측정" hidden>
+        <div class="view-head">
+          <h1>30초 체크</h1>
+          <p class="view-sub">손가락을 후면 카메라·플래시에 30초만 대고 있으면 돼요.</p>
+        </div>
+
+        <div id="m-idle">
+          <div class="card how-card">
+            <ol class="steps">
+              <li><span class="step-n">1</span><div><b>플래시를 켜고</b> 후면 카메라를 검지 손가락으로 부드럽게 덮어요.</div></li>
+              <li><span class="step-n">2</span><div><b>힘은 빼고</b> 손가락을 살짝만 대요. 화면에 맥파가 그려지면 잘 잡힌 거예요.</div></li>
+              <li><span class="step-n">3</span><div><b>30초 뒤</b> 심박과 HRV(간이 RMSSD 추정)가 계산돼요.</div></li>
+            </ol>
+            <p class="tiny privacy-note">🔒 영상과 수치는 이 기기 밖으로 전송되지 않아요.</p>
+          </div>
+
+          <button class="btn btn-primary btn-lg" data-action="start-camera" id="btn-start-camera" type="button">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13.5" r="3.4" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+            카메라로 측정 시작
+          </button>
+          <p class="tiny center support-note" id="camera-support-note"></p>
+
+          <div class="card demo-card">
+            <div class="demo-title">카메라 없이 체험할까요?</div>
+            <div class="tiny">내장 <b>데모 파형</b>으로 같은 계산 과정을 체험해요. 결과와 기록에는 <b>데모</b>라고 표시돼요.</div>
+            <div class="seg seg-2" role="group" aria-label="데모 속도">
+              <button class="seg-btn active" type="button" data-action="demo-speed" data-speed="1" aria-pressed="true">정상 30초</button>
+              <button class="seg-btn" type="button" data-action="demo-speed" data-speed="10" aria-pressed="false">빠르게 3초</button>
+            </div>
+            <button class="btn btn-secondary btn-lg" data-action="start-demo" id="btn-start-demo" type="button">
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M2 12h4l2.2-6 3.2 12 2.6-9 1.6 3H22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              데모 파형으로 체험하기
+            </button>
+          </div>
+
+          <div id="m-error" class="card error-card" role="alert" hidden></div>
+        </div>
+
+        <div id="m-live" hidden>
+          <div class="live-top">
+            <span class="chip" id="m-source-chip">후면 카메라 · 실측</span>
+            <span class="quality-pill" id="m-quality" data-q="check" aria-live="polite"><i></i><span id="m-quality-text">손가락 위치 확인</span></span>
+          </div>
+
+          <div class="video-wrap" id="m-video-wrap">
+            <video id="m-video" playsinline muted></video>
+            <div class="video-hint">검지 손가락으로 렌즈와 플래시를 부드럽게 덮어 주세요</div>
+          </div>
+
+          <div class="countdown-row">
+            <div class="count-num"><span id="m-count">30</span><small>초</small></div>
+            <div class="count-side">
+              <div class="progress"><div class="progress-bar" id="m-progress"></div></div>
+              <div class="tiny" id="m-live-hint">맥파 신호를 잡는 중…</div>
+            </div>
+          </div>
+
+          <div class="wave-card">
+            <canvas id="m-wave" aria-label="실시간 PPG 맥파 파형"></canvas>
+            <div class="wave-legend"><span>PPG 맥파 파형</span><span id="m-wave-right">0.7–3.5 Hz 대역</span></div>
+          </div>
+
+          <div class="live-metrics">
+            <div class="live-metric"><span>심박</span><div><b id="m-live-bpm">--</b><small>BPM</small></div></div>
+            <div class="live-metric"><span>HRV · RMSSD 추정</span><div><b id="m-live-hrv">--</b><small>ms</small></div></div>
+          </div>
+          <p class="tiny center" id="m-torch-note"></p>
+
+          <button class="btn btn-ghost btn-lg" data-action="cancel-capture" type="button">측정 중지</button>
+        </div>
+
+        <div id="m-result" hidden></div>
+      </section>
+
+      <!-- 추세 -->
+      <section class="view" id="view-trends" data-view="trends" aria-label="추세" hidden></section>
+
+      <!-- 설정 -->
+      <section class="view" id="view-settings" data-view="settings" aria-label="설정" hidden></section>
+    </main>
+
+    <nav class="tabbar" aria-label="주요 화면">
+      <button class="tab active" type="button" data-action="tab" data-tab="home" aria-current="page">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>
+        <span>홈</span>
+      </button>
+      <button class="tab" type="button" data-action="tab" data-tab="measure">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M2 12h4l2.2-6 3.2 12 2.6-9 1.6 3H22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>측정</span>
+      </button>
+      <button class="tab" type="button" data-action="tab" data-tab="trends">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 4v16h16M7.5 15l3.5-4.5 3 2.5 4.5-6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>추세</span>
+      </button>
+      <button class="tab" type="button" data-action="tab" data-tab="settings">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="16" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="1.9"/><circle cx="8" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="1.9"/></svg>
+        <span>설정</span>
+      </button>
+    </nav>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <div id="sheet" class="sheet-backdrop" hidden>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+        <div class="sheet-grab" aria-hidden="true"></div>
+        <h2 id="sheet-title">수면 · 회복 메모</h2>
+        <p class="tiny">오늘의 수면 느낌은 점수와 1줄 행동에 바로 반영돼요. 메모는 오늘 기록에 함께 저장돼요.</p>
+        <div class="seg seg-3" role="group" aria-label="수면 상태">
+          <button class="seg-btn" type="button" data-action="draft-sleep" data-sleep="short" aria-pressed="false">부족</button>
+          <button class="seg-btn" type="button" data-action="draft-sleep" data-sleep="ok" aria-pressed="false">보통</button>
+          <button class="seg-btn" type="button" data-action="draft-sleep" data-sleep="good" aria-pressed="false">푹 잠</button>
+        </div>
+        <label class="field-label" for="memo-input">회복 메모 (선택 · 최대 80자)</label>
+        <textarea id="memo-input" rows="3" maxlength="80" placeholder="예: 새벽 1시에 잠, 아침에 물 한 잔"></textarea>
+        <div class="sheet-actions">
+          <button class="btn btn-ghost" type="button" data-action="close-sheet">취소</button>
+          <button class="btn btn-primary" type="button" data-action="save-sheet">저장</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/core-engine.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
