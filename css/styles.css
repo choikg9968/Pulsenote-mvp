@@ -328,6 +328,8 @@ ul, ol { margin: 0; padding: 0; }
 .quality-pill[data-q="measuring"] i { background: #8FA8FF; animation: pulse 1s infinite; }
 .quality-pill[data-q="stable"] { color: #A9F5E1; border-color: rgba(95, 227, 192, 0.45); background: rgba(95, 227, 192, 0.13); }
 .quality-pill[data-q="stable"] i { background: #5FE3C0; box-shadow: 0 0 8px #5FE3C0; }
+.quality-pill[data-q="unstable"] { color: #FFB4AC; border-color: rgba(255, 122, 122, 0.45); background: rgba(255, 122, 122, 0.12); }
+.quality-pill[data-q="unstable"] i { background: #FF8A80; }
 @keyframes pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.35; transform: scale(0.8); }
@@ -586,6 +588,53 @@ ul, ol { margin: 0; padding: 0; }
 .sheet-actions { display: flex; gap: 10px; margin-top: 16px; }
 .sheet-actions .btn { flex: 1; }
 body.no-scroll { overflow: hidden; }
+
+/* =========================================================
+   v1.1 개인 기준선 정규화 (기기별 기준선 · 평소 대비 %)
+   ========================================================= */
+.baseline-card { margin-top: 10px; padding: 14px 16px; }
+.base-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.base-head .eyebrow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.base-badge {
+  flex: none; font-size: 10.5px; font-weight: 800; letter-spacing: -0.01em;
+  padding: 4px 9px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap;
+  color: #C4CFDB; background: rgba(255, 255, 255, 0.06);
+}
+.base-badge.bb-normal { color: #9BF2DC; background: rgba(95, 227, 192, 0.12); border-color: rgba(95, 227, 192, 0.38); }
+.base-badge.bb-elevated { color: #FFD79A; background: rgba(255, 194, 102, 0.13); border-color: rgba(255, 194, 102, 0.4); }
+.base-badge.bb-lowered { color: #C7D5FF; background: rgba(143, 168, 255, 0.13); border-color: rgba(143, 168, 255, 0.4); }
+.base-badge.bb-calibrating { color: #FFC98F; background: rgba(255, 194, 102, 0.1); border-color: rgba(255, 194, 102, 0.32); }
+.base-main { font-size: 15px; font-weight: 800; letter-spacing: -0.02em; margin-top: 8px; color: #F7F9FC; font-variant-numeric: tabular-nums; }
+.base-sub { margin-top: 3px; }
+
+.result-baseline {
+  margin: 12px 0; padding: 13px 15px; border-radius: 18px;
+  background: rgba(95, 227, 192, 0.07); border: 1px solid rgba(95, 227, 192, 0.28);
+}
+.result-baseline.calibrating { background: rgba(255, 194, 102, 0.07); border-color: rgba(255, 194, 102, 0.3); }
+.rb-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.rb-head .eyebrow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rb-main { font-size: 16px; font-weight: 800; letter-spacing: -0.02em; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.rb-sub { margin-top: 3px; }
+
+.device-list { display: flex; flex-direction: column; gap: 6px; }
+.device-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; text-align: left; cursor: pointer;
+  padding: 11px 13px; border-radius: 14px;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); color: var(--text);
+  transition: border-color 0.18s, background 0.18s;
+}
+.device-btn:active { transform: scale(0.99); }
+.device-btn.active { background: rgba(95, 227, 192, 0.13); border-color: rgba(95, 227, 192, 0.45); }
+.device-name { font-size: 13.5px; font-weight: 700; letter-spacing: -0.01em; }
+.device-check {
+  flex: none; width: 18px; height: 18px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 800; border: 1px solid var(--line-strong); color: transparent;
+}
+.device-btn.active .device-check { background: var(--mint); border-color: var(--mint); color: #06110E; }
+.set-note { margin: 6px 0 0; }
 
 /* small refinements */
 ::selection { background: rgba(95, 227, 192, 0.3); }

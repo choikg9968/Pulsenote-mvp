@@ -40,7 +40,7 @@
       version: APP_VERSION,
       records: [],
       today: { date: todayStr(), tags: [], sleep: 'ok', memo: '' },
-      settings: { reminderOn: true, reminderTime: '08:00' }
+      settings: { reminderOn: true, reminderTime: '08:00', deviceSource: 'phone_ppg', deviceChangedAt: null }
     };
   }
 
@@ -63,6 +63,10 @@
       if (typeof s.today.memo !== 'string') s.today.memo = '';
       if (typeof s.settings.reminderTime !== 'string') s.settings.reminderTime = '08:00';
       if (typeof s.settings.reminderOn !== 'boolean') s.settings.reminderOn = true;
+      /* v1.1 개인 기준선 기기 — 기존 저장소(필드 없음)는 phone_ppg로 호환 */
+      const B = global.PulseCore && global.PulseCore.Baseline;
+      if (!B || !B.isDeviceSource(s.settings.deviceSource)) s.settings.deviceSource = 'phone_ppg';
+      if (typeof s.settings.deviceChangedAt !== 'string') s.settings.deviceChangedAt = null;
       return s;
     } catch (e) {
       return null;
@@ -163,6 +167,8 @@
         tags: p.tags.slice(),
         memo: p.memo,
         source: 'sample',
+        device: 'phone_ppg',
+        hrvMetric: 'RMSSD',
         isSample: true,
         beats: 0,
         score: 0

@@ -53,6 +53,33 @@
     return s + (suffix || '');
   }
 
+  /* 평소 대비 변화율(%) — 소수 첫째 자리, 음수는 −(U+2212) 표기 */
+  function signedPct(p) {
+    if (p == null) return '—';
+    const r = Math.round(p * 10) / 10;
+    const s = r > 0 ? '+' + r.toFixed(1) : r < 0 ? '−' + Math.abs(r).toFixed(1) : '±0.0';
+    return s + '%';
+  }
+
+  /* ---------- v1.1 개인 기준선(기기별 정규화) ---------- */
+  function baselineContext() {
+    const B = PulseCore.Baseline;
+    const today = Store.todayStr();
+    const src = B.normalizeSource(S.settings.deviceSource);
+    const changedAt = S.settings.deviceChangedAt;
+    const recal = !!(changedAt && today >= changedAt && today <= PulseCore.date.addDays(changedAt, B.RECALIBRATION_DAYS));
+    const base = B.computePersonalBaseline(S.records, src, {
+      today: today,
+      windowDays: recal ? B.RECALIBRATION_DAYS : B.BASELINE_WINDOW_DAYS
+    });
+    const rec = Store.todayRecord(S);
+    const cmp = rec ? B.compareToBaseline({
+      bpm: rec.bpm, rmssd: rec.rmssd,
+      device: B.recordSource(rec), hrvMetric: rec.hrvMetric || B.HRV_DEFAULT_METRIC
+    }, base, { recalibrationBaseline: B.recalibrationBaseline(S.records, src, { today: today }) }) : null;
+    return { base: base, cmp: cmp, recal: recal, rec: rec };
+  }
+
   function truncate(str, len) {
     str = String(str || '');
     return str.length > len ? str.slice(0, len) + '…' : str;
@@ -161,6 +188,43 @@
     });
 
     const dash = 515.22;
+
+    /* v1.1 내 기준선 카드 — 선택 기기(source) 기준 보정 상태 / 평소 대비 % */
+    const bc = baselineContext();
+    const bb = bc.base;
+    const bcmp = bc.cmp;
+    let bBadge, bBadgeCls, bMain, bSub;
+    const calWord = bc.recal ? '재보정 중 ' : '보정 중 ';
+    if (bcmp && !bcmp.calibrating) {
+      bBadge = bcmp.label; bBadgeCls = bcmp.status;
+      bMain = '평소 대비 BPM ' + signedPct(bcmp.deltaPct) + ' · HRV ' + signedPct(bcmp.hrvDeltaPct);
+      bSub = '같은 기기 최근 ' + bb.windowDays + '일 평균(' + Math.round(bb.bpm.mean) + ' BPM · ' +
+        (bb.hrv.mean != null ? Math.round(bb.hrv.mean) + ' ms ' + bb.hrvMetric : '—') + ') · 표본 ' + bb.n + '회';
+    } else if (bcmp) {
+      bBadgeCls = 'calibrating';
+      bBadge = (bcmp.status === 'recalibrating' ? '재보정 중 ' : '보정 중 ') + bcmp.progress + '회';
+      bMain = (bcmp.status === 'recalibrating' ? '재보정 중 ' : calWord) + bcmp.progress + '회';
+      bSub = '같은 기기(' + bb.sourceLabel + ')로 ' + bcmp.remaining + '회 더 재면 평소 대비(%)가 보여요';
+    } else if (bb.state === 'ready') {
+      bBadge = '기준선 준비 완료'; bBadgeCls = 'normal';
+      bMain = '기준선 표본 ' + bb.n + '회 · 평균 ' + Math.round(bb.bpm.mean) + ' BPM';
+      bSub = 'HRV ' + (bb.hrv.mean != null ? Math.round(bb.hrv.mean) + ' ms (' + bb.hrvMetric + ')' : '—') + ' · 최근 ' + bb.windowDays + '일 · 오늘 측정 전';
+    } else {
+      bBadgeCls = 'calibrating';
+      bBadge = calWord + bb.progress + '회';
+      bMain = calWord + bb.progress + '회';
+      bSub = '같은 기기로 ' + bb.remaining + '회 더 재면 기준선이 만들어져요';
+    }
+    const baselineCard =
+      '<section class="card baseline-card" id="home-baseline-card" aria-label="내 기준선">' +
+        '<div class="base-head">' +
+          '<span class="eyebrow">내 기준선 · <span id="base-device-label">' + esc(bb.sourceLabel) + '</span></span>' +
+          '<span class="base-badge bb-' + bBadgeCls + '" id="base-badge">' + esc(bBadge) + '</span>' +
+        '</div>' +
+        '<div class="base-main" id="base-main">' + esc(bMain) + '</div>' +
+        '<div class="base-sub tiny" id="base-sub">' + esc(bSub) + '</div>' +
+      '</section>';
+
     el.innerHTML =
       '<div class="home-top">' +
         '<div class="home-date">' + esc(Store.fmtKoDate(today)) + '</div>' +
@@ -188,6 +252,8 @@
         '</div>' +
         deltaHtml +
       '</section>' +
+
+      baselineCard +
 
       '<section class="card action-card band-' + act.band + '" aria-label="오늘의 1줄 행동">' +
         '<div class="action-head">' +
@@ -433,10 +499,13 @@
     if (!a) return;
     setQuality(a.quality, (M.mode === 'demo' && a.quality === 'check') ? '신호 잡는 중' : PPG.QUALITY_LABEL[a.quality]);
     if (a.ok && a.bpm) $('#m-live-bpm').textContent = String(a.bpm);
+    else $('#m-live-bpm').textContent = '--';
     if (a.rmssdOk) $('#m-live-hrv').textContent = String(a.rmssd);
+    else $('#m-live-hrv').textContent = '--';
     let hint;
     if (a.quality === 'stable') hint = '안정적으로 측정 중이에요 — 그대로 유지해 주세요';
     else if (a.quality === 'measuring') hint = '맥박 신호를 잡고 있어요 — 손가락 힘을 빼고 그대로 유지해 주세요';
+    else if (a.quality === 'unstable') hint = '신호가 불안정해요 — 손가락을 고정하고 다시 측정해 주세요';
     else if (M.mode === 'demo') hint = '데모 파형에서 맥박을 찾는 중…';
     else if (a.reason === 'too_dark') hint = '화면이 너무 어두워요 — 손가락으로 렌즈를 부드럽게 덮어 주세요';
     else hint = '손가락으로 렌즈와 플래시를 은은하게 덮어 주세요';
@@ -625,7 +694,7 @@
     const a = PPG.analyze(samples, { windowMs: 30000, endT: 30000 });
     M.analysis = a;
 
-    if (a.ok && a.validIntervals >= 3 && a.bpm) {
+    if (a.ok && a.quality !== 'unstable' && a.validIntervals >= 3 && a.bpm) {
       M.result = {
         bpm: a.bpm,
         rmssd: a.rmssdOk ? a.rmssd : null,
@@ -649,9 +718,13 @@
       updateMeasurePanels();
       let why = '맥박 신호를 충분히 잡지 못했어요.';
       if (mode === 'camera') {
-        why += a.reason === 'too_dark'
-          ? ' 화면이 너무 어두워요 — 손가락으로 렌즈와 플래시를 부드럽게 덮고, 손을 움직이지 말고 30초 유지해 주세요.'
-          : ' 손가락 위치를 바꿔 다시 시도하거나, 아래 「데모 파형으로 체험하기」를 눌러 보세요.';
+        if (a.reason === 'unstable') {
+          why = '맥박 신호가 불안정해요 — 감지 ' + a.beats + '회 · 유효 간격 ' + a.validIntervals + '개로는 믿을 수 있는 결과를 낼 수 없어요(재측정 권장). 손가락을 움직이지 말고 렌즈를 부드럽게 덮은 채 30초 다시 측정해 주세요.';
+        } else if (a.reason === 'too_dark') {
+          why += ' 화면이 너무 어두워요 — 손가락으로 렌즈와 플래시를 부드럽게 덮고, 손을 움직이지 말고 30초 유지해 주세요.';
+        } else {
+          why += ' 손가락 위치를 바꿔 다시 시도하거나, 아래 「데모 파형으로 체험하기」를 눌러 보세요.';
+        }
       }
       showMeasureError(why);
     }
@@ -677,6 +750,30 @@
     updateMeasurePanels();
     const isDemo = r.source === 'demo';
     const hrvHtml = r.rmssdOk ? esc(r.rmssd) + '<small>ms</small>' : '—';
+
+    /* v1.1 내 평소 대비 — 같은 기기 기준선 대비 BPM/HRV 변화율 (보정 중이면 보정 N/3회) */
+    const B = PulseCore.Baseline;
+    const bctx = baselineContext();
+    const bcmp = B.compareToBaseline({
+      bpm: r.bpm, rmssd: r.rmssd, device: bctx.base.source, hrvMetric: B.HRV_DEFAULT_METRIC
+    }, bctx.base, { recalibrationBaseline: B.recalibrationBaseline(S.records, bctx.base.source, { today: Store.todayStr() }) });
+    let baselineHtml;
+    if (bcmp.ready) {
+      baselineHtml = '<div class="result-baseline" id="result-baseline-compare">' +
+        '<div class="rb-head"><span class="eyebrow">내 평소 대비 · ' + esc(bcmp.sourceLabel) + '</span>' +
+          '<span class="base-badge bb-' + bcmp.status + '">' + esc(bcmp.label) + '</span></div>' +
+        '<div class="rb-main">BPM ' + esc(signedPct(bcmp.deltaPct)) + ' · HRV(' + esc(bcmp.hrvMetric) + ') ' + esc(signedPct(bcmp.hrvDeltaPct)) + '</div>' +
+        '<div class="tiny rb-sub">같은 기기 최근 ' + bctx.base.windowDays + '일 평균(' + Math.round(bctx.base.bpm.mean) + ' BPM · ' +
+          (bctx.base.hrv.mean != null ? Math.round(bctx.base.hrv.mean) + ' ms' : '—') + ') 대비 · 표본 ' + bctx.base.n + '회</div>' +
+      '</div>';
+    } else {
+      baselineHtml = '<div class="result-baseline calibrating" id="result-baseline-compare">' +
+        '<div class="rb-head"><span class="eyebrow">내 평소 대비 · ' + esc(bcmp.sourceLabel) + '</span>' +
+          '<span class="base-badge bb-calibrating">보정 ' + esc(bcmp.progress) + '회</span></div>' +
+        '<div class="rb-main">기준선 보정 중 ' + esc(bcmp.progress) + '회</div>' +
+        '<div class="tiny rb-sub">같은 기기로 ' + bcmp.remaining + '회 더 재면 평소 대비 BPM/HRV(%)가 보여요.</div>' +
+      '</div>';
+    }
     $('#m-result').innerHTML =
       '<div class="result-head">' +
         '<div>' +
@@ -696,6 +793,7 @@
           '<span>신호 품질 <b>' + esc(r.qualityLabel) + '</b></span>' +
         '</div>' +
       '</div>' +
+      baselineHtml +
       (isDemo
         ? '<div class="callout callout-demo">이 결과는 카메라로 잰 값이 아니라 내장 <b>데모 파형</b>으로 계산한 체험용 값이에요. 저장하면 기록에 <b>데모 측정</b>으로 표시돼요.</div>'
         : '<div class="callout callout-cam">후면 카메라 적색 채널의 맥파로 계산한 실측 값이에요. 손가락을 댄 각도·힘에 따라 오차가 있을 수 있어요.</div>') +
@@ -719,6 +817,9 @@
       tags: S.today.tags.slice(),
       memo: S.today.memo || '',
       source: r.source,
+      device: PulseCore.Baseline.normalizeSource(S.settings.deviceSource),
+      hrvMetric: PulseCore.Baseline.HRV_DEFAULT_METRIC,
+      ok: true,
       isSample: false,
       beats: r.beats,
       quality: r.qualityLabel,
@@ -948,6 +1049,21 @@
         '<div class="saved-hint tiny" id="reminder-status">저장됨 · 매일 ' + esc(st.reminderTime) + (st.reminderOn ? '' : ' (알림 꺼짐)') + '</div>' +
       '</section>' +
 
+      '<section class="card set-card" id="device-card">' +
+        '<div class="card-head"><h2>기준 기기</h2><span class="tiny">기기별 개인 기준선</span></div>' +
+        '<div class="device-list" role="group" aria-label="기준 기기 선택">' +
+          PulseCore.Baseline.DEVICE_SOURCES.map(function (d) {
+            const on = PulseCore.Baseline.normalizeSource(st.deviceSource) === d.id;
+            return '<button type="button" class="device-btn' + (on ? ' active' : '') + '" data-action="set-device" data-device="' + esc(d.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+              '<span class="device-name">' + esc(d.label) + '</span>' +
+              '<span class="device-check" aria-hidden="true">' + (on ? '✓' : '') + '</span>' +
+              '</button>';
+          }).join('') +
+        '</div>' +
+        '<p class="tiny set-foot">기기마다 절대값이 달라도 같은 기기 내 변화율(%)로 일관되게 추적해요.</p>' +
+        '<p class="tiny set-note">' + esc(PulseCore.Baseline.HRV_METRIC_NOTE) + '</p>' +
+      '</section>' +
+
       '<section class="card set-card">' +
         '<div class="card-head"><h2>워치 연동</h2><span class="chip chip-soon">준비 중</span></div>' +
         watchRow('Android · Health Connect', '갤럭시워치 등에서 심박 · HRV · 수면을 자동으로 받아와요.') +
@@ -980,7 +1096,20 @@
         '<p class="tiny">심박 · HRV(간이 RMSSD 추정) 수치는 카메라 맥파를 바탕으로 한 참고용 추정치예요. 같은 자세로 같은 시간에 반복 측정해 추세로 봐 주세요. 2026년 식약처 「의료기기와 개인용 건강관리(웰니스) 제품 판단기준」의 비의료 웰니스 범위(맥박 · 수면 등 모니터링과 생활습관 가이드) 안에서 설계했어요.</p>' +
         '<p class="tiny">모든 기록은 이 기기의 브라우저(localStorage)에만 저장되며 외부로 전송되지 않아요. 영상은 저장하지도, 전송하지도 않아요.</p>' +
       '</section>' +
-      '<div class="about tiny">PulseNote v1.0 프로토타입 · 2026-12-30 · 오프라인 지원 PWA</div>';
+      '<div class="about tiny">PulseNote v1.1 프로토타입 · 개인 기준선 정규화 · 2026-12-30 · 오프라인 지원 PWA</div>';
+  }
+
+  function setDeviceSource(id) {
+    const B = PulseCore.Baseline;
+    const src = B.normalizeSource(id);
+    if (B.normalizeSource(S.settings.deviceSource) === src) return;
+    S.settings.deviceSource = src;
+    S.settings.deviceChangedAt = Store.todayStr();
+    persist();
+    renderSettings();
+    const ctx = baselineContext();
+    toast('기준 기기를 ' + ctx.base.sourceLabel + '로 바꿨어요' +
+      (ctx.base.state === 'ready' ? ' · 기존 기록으로 기준선 준비 완료' : ' · 새 기기 기준으로 자동 재보정(' + ctx.base.minSamples + '회)'));
   }
 
   function toggleReminder() {
@@ -1075,6 +1204,7 @@
       case 'rec-del-cancel': UI.pendingDeleteId = null; renderTrends(); break;
       case 'rec-del-confirm': confirmDelete(t.dataset.id); break;
       case 'toggle-reminder': toggleReminder(); break;
+      case 'set-device': setDeviceSource(t.dataset.device); break;
       case 'export-json': exportJSON(); break;
       case 'restore-samples': doRestoreSamples(); break;
       case 'reset-all': UI.resetConfirm = true; renderSettings(); break;

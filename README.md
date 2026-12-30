@@ -1,6 +1,7 @@
-# PulseNote — 오늘의 컨디션·회복 코치 (프로토타입 v1)
+# PulseNote — 오늘의 컨디션·회복 코치 (프로토타입 v1.1 — 임상 PPG 튜닝 + 개인 기준선 정규화)
 
 > **"복잡한 숫자 20개 대신, 30초 체크 → 오늘 컨디션 점수 1개 + 오늘 바로 할 행동 1줄."**
+> v1.1: 신호 품질 게이트(저관류·불안정 차단)에 더해, **기기마다 달라도 같은 기기·같은 지표의 최근 14일 개인 평균 대비 변화율(%)**로 일관되게 추적합니다.
 
 모바일 우선(390×844) **웹/PWA 프로토타입**입니다. 의존성 0(순수 HTML/CSS/JS), 서버 0, 비용 `$0`,
 모든 기록은 브라우저 `localStorage`에만 저장되며 **영상·생체 데이터를 외부로 전송하지 않습니다.**
@@ -15,10 +16,10 @@
 
 | 탭 | 내용 |
 | --- | --- |
-| **홈** | 원형 컨디션 게이지(0~100) + 상태 배지(안정 / 보통 / 회복 권장) + **7일 개인 기준선 대비 변화(예: `+7점`)**, **오늘의 1줄 행동 카드**(규칙 엔진), 컨디션 태그 퀵 토글(카페인 · 음주 · 야근 · 운동 → 즉시 1줄 행동·점수 재계산), 핵심 3지표(심박 BPM · HRV/RMSSD 추정 ms · 수면/회복 메모), `30초 측정 시작` CTA |
-| **측정** | 후면 카메라 + 플래시(torch) 온디바이스 PPG 30초 측정: 카운트다운, 실시간 캔버스 맥파 파형, 신호 품질(손가락 위치 확인 / 측정 중 / 안정), 실시간 BPM·HRV, 결과 확인 → `오늘 기록에 저장`. 카메라가 없거나 PC/헤드리스에서도 **「데모 파형으로 체험하기」**(정상 30초 / 빠르게 3초)로 끝까지 체험 가능 |
+| **홈** | 원형 컨디션 게이지(0~100) + 상태 배지(안정 / 보통 / 회복 권장) + **7일 개인 기준선 대비 변화(예: `+7점`)**, **내 기준선 카드**(선택 기기 기준 보정 상태 / 평소 대비 BPM·HRV `%`, 예: `평소 범위 · BPM +0.6% · HRV −0.9%` 또는 `보정 중 N/3회`), **오늘의 1줄 행동 카드**(규칙 엔진), 컨디션 태그 퀵 토글(카페인 · 음주 · 야근 · 운동 → 즉시 1줄 행동·점수 재계산), 핵심 3지표(심박 BPM · HRV/RMSSD 추정 ms · 수면/회복 메모), `30초 측정 시작` CTA |
+| **측정** | 후면 카메라 + 플래시(torch) 온디바이스 PPG 30초 측정: 카운트다운, 실시간 캔버스 맥파 파형, 신호 품질(손가락 위치 확인 / 측정 중 / 안정 / 신호 불안정 · 재측정 권장), 실시간 BPM·HRV, 결과 확인 → `오늘 기록에 저장`. 결과 하단에 **`내 평소 대비 · BPM/HRV %`** (보정 중이면 `보정 N/3회`) 표시. 카메라가 없거나 PC/헤드리스에서도 **「데모 파형으로 체험하기」**(정상 30초 / 빠르게 3초)로 끝까지 체험 가능 |
 | **추세** | 7일 / 30일 전환, 컨디션 점수 · 심박 · HRV SVG 라인 차트 3종, 태그별 평균 컨디션 비교 막대 + 한 줄 패턴 요약, 기록 목록(개별 삭제 — 2단계 확인), 초기 10일치 **샘플 데이터**(`샘플 데이터` 배지, 삭제/초기화/복원 가능) |
-| **설정 · 확장 로드맵** | 아침 체크 알림 시간 저장(ON/OFF), 워치 연동 준비 카드(Android Health Connect / Apple HealthKit — `본편 앱 전환 시 연결 예정`·`준비 중`), 확장 모드 미리보기(운동인 모드 2안 · 가족 안심 보드 3안 — `준비 중`), 데이터 JSON 내보내기 / 샘플 다시 불러오기 / 전체 초기화, **비의료 웰니스 고지** |
+| **설정 · 확장 로드맵** | 아침 체크 알림 시간 저장(ON/OFF), **기준 기기 선택**(스마트폰 손가락 PPG · 갤럭시워치 · 애플워치 · 오우라 링 · 수동·외부 측정기 — "기기마다 절대값이 달라도 같은 기기 내 변화율(%)로 일관되게 추적해요" 안내 + HRV 지표 혼용 금지 안내), 워치 연동 준비 카드(Android Health Connect / Apple HealthKit — `본편 앱 전환 시 연결 예정`·`준비 중`), 확장 모드 미리보기(운동인 모드 2안 · 가족 안심 보드 3안 — `준비 중`), 데이터 JSON 내보내기 / 샘플 다시 불러오기 / 전체 초기화, **비의료 웰니스 고지** |
 
 ---
 
@@ -37,7 +38,7 @@ python3 -m http.server 8000
 
 ### 코어 vs UI 분리 구조 (B2C 앱 · B2B 버전 공용)
 
-- **순수 코어 — `js/core-engine.js` (`window.PulseCore`)**: PPG 신호처리(BPM·RMSSD·신호 품질), 데모 파형 생성, 개인 7일 기준선, 컨디션 점수, 1줄 행동 규칙을 담은 DOM·localStorage 독립 모듈입니다. 입력은 배열/객체, 출력은 값/객체뿐이라 브라우저·Node·추후 네이티브 앱·B2B 서버 어디서든 그대로 실행됩니다.
+- **순수 코어 — `js/core-engine.js` (`window.PulseCore`)**: PPG 신호처리(BPM·RMSSD·신호 품질), 데모 파형 생성, 개인 7일 기준선, **v1.1 기기별 개인 기준선 정규화**, 컨디션 점수, 1줄 행동 규칙을 담은 DOM·localStorage 독립 모듈입니다. 입력은 배열/객체, 출력은 값/객체뿐이라 브라우저·Node·추후 네이티브 앱·B2B 서버 어디서든 그대로 실행됩니다.
 - **UI·저장 계층 — `store.js` · `charts.js` · `app.js` · `index.html` · `css/`**: `PulseCore`를 소비해 localStorage 저장·샘플 데이터·화면·이벤트만 처리합니다. 앞으로 B2C 앱과 B2B(생보사·기업) 버전은 **코어(70~80%)를 공유**하고 화면·DB·운영만 각각 분리해 붙이면 됩니다.
 
 ### 파일 구조
@@ -88,10 +89,13 @@ prototype/
 2. 타임스탬프 기준 **30Hz 균일 격자로 선형 리샘플**
 3. 평균(DC) 제거 → **0.7–3.5 Hz 제로위상 대역통과 필터**(2차 Butterworth HP+LP를 정·역방향 2회 적용, 피크 시각 위상 왜곡 제거)
 4. 적응 임계값(0.32×RMS) **피크 검출 + 포물선 보간**으로 피크 시각을 30Hz 프레임보다 정밀하게 추정, 불응기 0.30초
-5. RR 간격 검증: 0.30–1.60초 범위, 중앙값의 ±25% 벗어나면 제외
-6. **BPM = 60 / median(RR)**, **RMSSD(간이 HRV) = √mean(ΔRR²)** — 연속 유효 간격이 3개 이상일 때만 표시
-7. 신호 품질: 유효 간격 ≥ 6 & RR 변동계수 < 0.14 & AC/DC > 0.0015 → **안정**, 유효 간격 ≥ 3 → **측정 중**, 그 외 → **손가락 위치 확인**
-   (DC < 12면 “너무 어두움”으로 판단)
+5. RR 간격 검증: 0.30–1.70초 범위, 중앙값의 ±35% 벗어나면 제외
+6. **BPM = 60 / mean(RR)**, **RMSSD(간이 HRV) = √mean(ΔRR²)** — 연속 유효 간격이 3개 이상일 때만 표시
+7. 품질 게이트(창 길이에 비례): ① 유효 간격 ≥ max(3, round(창초×0.5)) (30초 창이면 ≥15개) ② 유효 간격 비율 ≥ 60% ③ 감지 맥박 수(N−1)와 `BPM×창초/60` 정합(±max(2, 30%)) ④ 관류 지수 `perf = 대역통과 RMS / DC ≥ 0.005`
+   - 게이트 통과 + 전체 유효 RR 변동계수 < 0.14 + AC/DC > 0.0015 → **안정**
+   - 게이트 통과지만 리듬이 불규칙하거나 변동계수가 큼 → **측정 중**
+   - 게이트 실패(예: 30초에 13회 감지·유효 7개로 119 BPM을 주장) → **신호 불안정 · 재측정 권장** (`ok=false`, 결과 저장 차단)
+   - 유효 간격 < 3 또는 DC < 12(너무 어두움)·평탄 신호 → **손가락 위치 확인**
 
 ---
 
@@ -135,12 +139,26 @@ prototype/
 
 태그를 켜고 끄면(또는 수면 느낌·메모를 바꾸면) 점수와 1줄 행동이 **즉시** 다시 계산되어 홈에 반영됩니다.
 
+### v1.1 개인 기준선 정규화 (`PulseCore.Baseline`)
+
+> "일관되게 맞으면 베스트지만, 일관되게 틀려도 평균 대비 변화로 알람이 가능" → **일관성에 초점, 변화율(%)로 비교**.
+
+- **기기 소스 5종**: `phone_ppg`(스마트폰 손가락 PPG) · `galaxy_watch` · `apple_watch` · `oura_ring` · `manual`(수동·외부 측정기). 레코드의 기기 필드는 `device`이며, 없으면 `source`가 기기 id일 때 그 값, 둘 다 아니면 `phone_ppg`로 호환합니다(기존 레코드·샘플 데이터 그대로 동작).
+- `computePersonalBaseline(records, source, { today, windowDays = 14, minSamples = 3, hrvMetric = 'RMSSD' })`
+  - 같은 `source`의 최근 14일(오늘 포함) **안정 측정(`ok !== false`)** 만 사용 → BPM·HRV 각각 `{ n, mean, median, std(표본 n−1), min, max }`, 보정 상태 `ready`(표본 ≥ 3) / `calibrating`, 진행도 `N/3`.
+  - `ok === false`(신호 불안정으로 차단된 측정)는 기준선에서 제외하고 `skippedUnstable`로 셉니다.
+- `compareToBaseline(current, baseline, { bpmThresholdPct = 5, hrvThresholdPct = 15, recalibrationBaseline })`
+  - 절대값이 아니라 **개인 기준선 대비 변화율(%)** `deltaPct`/`hrvDeltaPct`(소수 1자리)와 해석 배지 `normal`(평소 범위) · `elevated`(주의 · 상승) · `lowered`(주의 · 하락) · `calibrating`(보정 중 N/3회) · `recalibrating`(기기 변경 · 재보정 중 N/3회)을 반환.
+  - **기기 변경**: `current.device !== baseline.source` 이면 이전 기기 기준선을 쓰지 않고 `recalibrating`을 반환. 새 기기 기준은 `recalibrationBaseline(records, source, { today })` — **최근 7일 · 최소 3회**로 자동 재보정.
+  - **HRV 지표 구분**: 레코드 `hrvMetric` 기본 `RMSSD`. `SDNN`으로 표시된 값은 RMSSD 기준선에 섞지 않습니다(`HRV_METRIC_NOTE` 안내 문구).
+  - 예: 폰 PPG RMSSD 기준선 55 ms·현재 60.5 ms → `+10.0%` / 오우라 링 기준선 45 ms·현재 49.5 ms → `+10.0%` (절대값 차이와 무관하게 같은 변화율).
+
 ---
 
 ## 6. 데이터 저장 · 샘플 데이터 · 내보내기
 
-- 저장 위치: `localStorage["pulsenote.v1"]` — `{ version, records[], today{date,tags,sleep,memo}, settings{reminderOn,reminderTime} }`
-- 기록 1건: `{ id, date, ts, bpm, rmssd, rmssdOk, sleep, tags[], memo, source: 'sample'|'demo'|'camera', isSample, beats, quality, score }`
+- 저장 위치: `localStorage["pulsenote.v1"]` — `{ version, records[], today{date,tags,sleep,memo}, settings{reminderOn,reminderTime,deviceSource,deviceChangedAt} }`
+- 기록 1건: `{ id, date, ts, bpm, rmssd, rmssdOk, sleep, tags[], memo, source: 'sample'|'demo'|'camera', device: 'phone_ppg'|'galaxy_watch'|'apple_watch'|'oura_ring'|'manual', hrvMetric: 'RMSSD', ok, isSample, beats, quality, score }`
 - **초기 샘플 데이터 10일치**(오늘 포함, `isSample: true`, `샘플 데이터` 배지): 운동·야근·음주·카페인 태그와 수면 상태가 섞인 시나리오. 하루 중 실제 측정을 저장하면 **그날의 샘플은 실측/데모 기록으로 교체**됩니다.
 - 개별 삭제(기록 목록 → `삭제` → `삭제 확인`), `샘플 데이터 다시 불러오기`(빠진 샘플 날짜만 복원), `전체 초기화`(기록·설정 모두 삭제 → 빈 상태), `JSON 내보내기`(`pulsenote-backup-YYYYMMDD.json` 다운로드).
 - 기록을 추가/삭제하면 모든 기록의 점수를 날짜순으로 다시 계산해 기준선이 항상 최신 데이터와 일치합니다.
@@ -183,9 +201,11 @@ cd vital-wellness-app/prototype
 python3 tests/verify.py          # 필요: Python playwright + Chromium (pip install playwright && playwright install chromium)
 ```
 
-- 결과: **101/101 체크 통과** — 상세 수치·라벨·통과 내역은 `tests/verify-report.json` 참조
+- 결과: **117/117 체크 통과** — 상세 수치·라벨·통과 내역은 `tests/verify-report.json` 참조
 - 검증 내용:
   - 코어 분리: `PulseCore`가 DOM·저장소 없이 PPG(데모 67 BPM·53 ms·안정)·7일 기준선·점수·1줄 행동을 단독 계산, `core-engine.js`에 DOM·localStorage·타이머·네트워크 API 0건
+  - **v1.1 개인 기준선(코어)**: ① 동일 기기 안정 3회 → `ready`·평균/중앙값/표준편차·`deltaPct` 정확, ② `ok=false` 불안정 측정 제외(`skippedUnstable`), ③ 기기 변경 → 새 기기 기준 자동 분리·`calibrating`/`recalibrating`(7일·3회), ④ 이기종 절대값 차이(폰 55 ms vs 오우라 45 ms)에도 각 기기 기준 변화율(%) 정상, ⑤ 레거시 기본 `phone_ppg` 호환·5개 기기 소스·HRV RMSSD/SDNN 혼용 금지
+  - **v1.1 UI**: 홈 내 기준선 카드(기기명·평소 범위·`BPM +0.6% · HRV −0.9%`·표본 10회), 측정 결과 `내 평소 대비 BPM/HRV %`(보정 중엔 `보정 0/3회`), 설정 기준 기기 5종 선택·변경 시 저장소 반영·자동 재보정 토스트·홈 `재보정 중 0/3회`·기기 복귀 시 즉시 `평소 대비 %` 복귀
   - 4개 탭 전환 · 콘솔 에러/페이지 에러 0 · 모든 화면 가로 오버플로 0(`scrollWidth ≤ 390`)
   - 홈: 게이지·배지·기준선 변화·1줄 행동·3지표·태그 4종·샘플 배지
   - 태그 토글(카페인·야근·음주·운동) → 1줄 행동·점수 즉시 변경/복귀, 4종이 각각 다른 문구 생성
@@ -199,7 +219,7 @@ python3 tests/verify.py          # 필요: Python playwright + Chromium (pip ins
   - 데모 정상 30초 완주(30.1초, 카운트다운 30→1, 결과 67 BPM · 53 ms 일치, `안정` 도달)
   - PWA: manifest 유효, 서비스 워커 `activated`, **오프라인 재로드에서도 앱 셸 표시**
   - 카메라: 가짜 카메라 장치로 `getUserMedia` 시작·실시간 미리보기·캔버스·중지 확인(실제 플래시는 미검증), 카메라 없음/거부 시 안내 카드 + 데모 대안
-- 대표 스크린샷(`screenshots/`): `01-home.png`, `02-measure.png`(데모 측정 중), `02-measure-result.png`(측정 완료), `03-trends.png` · `03-trends-pattern.png` · `03-trends-records.png` · `03-trends-30d.png`, `04-settings.png` · `04-settings-bottom.png`, `05-home-after-save.png`, `06-measure-idle.png`, `07-home-empty.png`, `08-camera-fake-device.png`
+- 대표 스크린샷(`screenshots/`): `01-home.png`, `02-measure.png`(데모 측정 중), `02-measure-result.png`(측정 완료), `03-trends.png` · `03-trends-pattern.png` · `03-trends-records.png` · `03-trends-30d.png`, `04-settings.png` · `04-settings-bottom.png`, `05-home-after-save.png`, `06-measure-idle.png`, `07-home-empty.png`, `08-camera-fake-device.png`, **`11-home-baseline.png`(홈 내 기준선 카드) · `12-settings-device.png`(설정 기준 기기 선택) · `13-measure-result-baseline.png`(측정 결과 평소 대비 %)**
 
 ### 확인된 한계 (실기기 미검증 포함)
 

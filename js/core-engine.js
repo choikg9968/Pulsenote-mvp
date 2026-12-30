@@ -3,7 +3,9 @@
  * ============================================================================
  * B2C 앱과 B2B(생보사/기업) 버전이 그대로 공유하는 코어(약 70~80% 재사용 목적):
  *   1) PPG 신호처리  : 리샘플 → DC 제거 → 0.7–3.5 Hz 대역통과 → 피크 검출 → BPM / 간이 RMSSD
+ *                       → 품질 게이트(유효 간격 수·비율·맥박 수 정합성·관류 perf) → stable / measuring / unstable / check
  *   2) 개인 기준선    : 7일 기준선(일별 최신 기록 평균), 기록별 컨디션 점수 재계산
+ *                       + v1.1 기기별 개인 기준선 정규화(최근 14일·안정 측정만·변화율 %·재보정)
  *   3) 점수·행동 규칙 : 컨디션 점수(0~100) + 상태 배지 + 오늘의 1줄 행동 규칙 엔진
  *   4) 데모 파형 생성 : 실제 카메라 없이 같은 파이프라인을 검증하는 결정적 합성 파형
  * 화면(index.html/css/app.js), 저장(store.js), 차트(charts.js)는 이 파일을 소비하는 UI/저장 계층이며
@@ -12,7 +14,10 @@
  *   PulseCore.PPG      { analyze, generateDemo, filtfilt, resample, median, QUALITY_LABEL }
  *   PulseCore.Engine   { TAGS, TAG_BY_ID, SLEEP_OPTS, SLEEP_BY_ID, FALLBACK_BASELINE,
  *                        sleepLabel, statusFor, computeScore, actionFor }
- *   PulseCore.Baseline { dailyLatest, baselineFromRecords, recomputeScores }
+ *   PulseCore.Baseline { dailyLatest, baselineFromRecords, recomputeScores,
+ *                        DEVICE_SOURCES, normalizeSource, recordSource, deviceLabel,
+ *                        computePersonalBaseline, recalibrationBaseline, compareToBaseline,
+ *                        RECALIBRATION_DAYS, HRV_METRIC_NOTE }
  *   PulseCore.date     { addDays, parseDate, dateStr }
  *
  * 모든 수치는 비의료 웰니스 참고용 추정치입니다(필수 고지 문구는 설정 화면과 README 참조).
@@ -56,8 +61,9 @@
   /* ======================================================================
    * 1. PPG 신호처리 (손가락 카메라 적색 채널 / 데모 파형 공용)
    *    입력: [{ t(ms), r, g, b }] 오름차순
-   *    출력: { ok, bpm, rmssd, rmssdOk, beats, validIntervals, cv, acDc, dc,
+   *    출력: { ok, bpm, rmssd, rmssdOk, beats, validIntervals, cv, acDc, dc, perf,
    *            quality, qualityLabel, filtered, fs, rms, reason }
+   *    quality: check(손가락 위치 확인) / measuring(측정 중) / stable(안정) / unstable(신호 불안정 · 재측정 권장, ok=false)
    * ==================================================================== */
   function lpCoeffs(fs, fc, q) {
     const w0 = 2 * Math.PI * fc / fs, c = Math.cos(w0), alpha = Math.sin(w0) / (2 * q), a0 = 1 + alpha;
@@ -110,7 +116,7 @@
     return out;
   }
 
-  const QUALITY_LABEL = { check: '손가락 위치 확인', measuring: '측정 중', stable: '안정' };
+  const QUALITY_LABEL = { check: '손가락 위치 확인', measuring: '측정 중', stable: '안정', unstable: '신호 불안정 · 재측정 권장' };
 
   function analyze(samples, opts) {
     opts = opts || {};
@@ -118,7 +124,7 @@
     const windowMs = opts.windowMs || 14000;
     const res = {
       ok: false, bpm: null, rmssd: null, rmssdOk: false, beats: 0, validIntervals: 0,
-      cv: null, acDc: 0, dc: 0, quality: 'check', qualityLabel: QUALITY_LABEL.check,
+      cv: null, acDc: 0, dc: 0, perf: 0, quality: 'check', qualityLabel: QUALITY_LABEL.check,
       filtered: null, fs: fs, rms: 0, reason: ''
     };
     if (!samples || samples.length < 20) { res.reason = 'few_samples'; return res; }
@@ -149,6 +155,7 @@
     for (let i = 0; i < n; i++) fSq += f[i] * f[i];
     const rms = Math.sqrt(fSq / n);
     res.rms = rms;
+    res.perf = dc > 0 ? rms / dc : 0;
     res.filtered = f;
     if (rms < 1e-6) { res.reason = 'flat'; return res; }
 
@@ -173,24 +180,30 @@
     }
     res.beats = peaks.length;
 
-    /* RR 간격 검증: 0.30–1.60초, 중앙값 ±25% 이내만 유효 */
+    /* RR 간격 검증: 0.30–1.70초, 중앙값 ±35% 이내만 유효 (노이즈·결측박동에 강건, 불규칙 리듬 변동은 일부 허용).
+       BPM 은 유효 간격의 평균 RR 로 계산: 60/평균 RR (창 안 맥박 수/시간과 같은 정의). */
     const rr = [];
     for (let i = 1; i < peaks.length; i++) {
       const d = peaks[i].t - peaks[i - 1].t;
-      rr.push({ d: d, ok: d >= 0.30 && d <= 1.60 });
+      rr.push({ d: d, ok: d >= 0.30 && d <= 1.70 });
     }
     const validAll = rr.filter(function (r) { return r.ok; }).map(function (r) { return r.d; });
+    let good = [];
+    let cvAll = null;
 
     if (validAll.length >= 3) {
+      const mAll = mean(validAll);
+      let vAll = 0;
+      for (let i = 0; i < validAll.length; i++) vAll += (validAll[i] - mAll) * (validAll[i] - mAll);
+      cvAll = Math.sqrt(vAll / validAll.length) / mAll;
       const med = median(validAll);
       for (let i = 0; i < rr.length; i++) {
-        if (rr[i].ok && Math.abs(rr[i].d - med) / med > 0.25) rr[i].ok = false;
+        if (rr[i].ok && Math.abs(rr[i].d - med) / med > 0.35) rr[i].ok = false;
       }
-      const good = rr.filter(function (r) { return r.ok; }).map(function (r) { return r.d; });
+      good = rr.filter(function (r) { return r.ok; }).map(function (r) { return r.d; });
       res.validIntervals = good.length;
       if (good.length >= 3) {
-        const med2 = median(good);
-        res.bpm = Math.round(60 / med2);
+        res.bpm = Math.round(60 / mean(good));
         res.ok = true;
         let sq = 0, cnt = 0;
         for (let i = 1; i < rr.length; i++) {
@@ -211,10 +224,25 @@
       }
     }
 
-    if (res.validIntervals >= 6 && res.cv != null && res.cv < 0.14 && res.acDc > 0.0015) {
-      res.quality = 'stable';
-    } else if (res.validIntervals >= 3) {
-      res.quality = 'measuring';
+    /* 품질 게이트: 창 길이 대비 유효 간격 최소 수 · 유효 비율 · 감지 맥박 수와 BPM 정합성
+       (실기기 사례: 30초 창에서 13회 감지·유효 7개 → 119 BPM. 기대 간격 59.5개와 어긋나 차단) */
+    const dur = (t1 - startT) / 1000;
+    const nInt = Math.max(0, peaks.length - 1);
+    const validRatio = nInt > 0 ? good.length / nInt : 0;
+    const expectedIntervals = res.bpm ? dur * res.bpm / 60 : 0;
+    const beatsConsistent = expectedIntervals > 0 && Math.abs(nInt - expectedIntervals) <= Math.max(2, 0.30 * expectedIntervals);
+    const minValid = Math.max(3, Math.round(dur * 0.5));
+    const gateOk = good.length >= minValid && validRatio >= 0.60 && beatsConsistent && res.perf >= 0.005;
+
+    if (res.validIntervals >= 3) {
+      if (!gateOk) {
+        res.ok = false; res.rmssdOk = false; res.reason = 'unstable';
+        res.quality = 'unstable';
+      } else if (cvAll != null && cvAll < 0.14 && res.acDc > 0.0015 && res.validIntervals >= minValid) {
+        res.quality = 'stable';
+      } else {
+        res.quality = 'measuring';
+      }
     } else {
       res.quality = 'check';
     }
@@ -461,14 +489,255 @@
     return records;
   }
 
+  /* ======================================================================
+   * 4. 개인 기준선 정규화 (v1.1) — 기기(source)별 최근 14일 기준선 + 변화율(%)
+   *    "일관되게 맞으면 베스트지만, 일관되게 틀려도 평균 대비 변화로 알람이 가능"
+   *    기기마다 절대값이 달라도 같은 기기·같은 지표의 최근 14일 개인 평균 대비
+   *    변화율(%)로 정규화하면 일관된 상승·하락 안내가 가능하다.
+   *    · 기기 구분: phone_ppg / galaxy_watch / apple_watch / oura_ring / manual
+   *    · 레코드의 기기 필드: r.device — 없으면 r.source가 기기 id일 때 그 값,
+   *      둘 다 아니면 phone_ppg → 기존 레코드(source: sample/demo/camera, 필드 없음) 호환
+   *    · 불안정 측정(r.ok === false)은 기준선에서 제외
+   *    · HRV 지표 구분: r.hrvMetric 기본 'RMSSD' — SDNN 값은 RMSSD 기준선에 섞지 않는다
+   *    · 기기 변경: 새 기기 기준으로 자동 재보정(기본 7일 · 최소 3회)
+   * ==================================================================== */
+  const DEVICE_SOURCES = [
+    { id: 'phone_ppg', label: '스마트폰 손가락 PPG', short: '폰 손가락 PPG' },
+    { id: 'galaxy_watch', label: '갤럭시워치', short: '갤럭시워치' },
+    { id: 'apple_watch', label: '애플워치', short: '애플워치' },
+    { id: 'oura_ring', label: '오우라 링', short: '오우라 링' },
+    { id: 'manual', label: '수동 · 외부 측정기', short: '수동·외부 측정기' }
+  ];
+  const DEVICE_BY_ID = {};
+  DEVICE_SOURCES.forEach(function (d) { DEVICE_BY_ID[d.id] = d; });
+  const DEFAULT_SOURCE = 'phone_ppg';
+  const BASELINE_WINDOW_DAYS = 14;
+  const BASELINE_MIN_SAMPLES = 3;
+  const RECALIBRATION_DAYS = 7;
+  const HRV_DEFAULT_METRIC = 'RMSSD';
+  const HRV_METRIC_NOTE = 'HRV는 지표에 따라 값이 달라요 — RMSSD와 SDNN을 섞지 않고 같은 기기·같은 지표끼리만 비교해요.';
+
+  function isDeviceSource(s) { return typeof s === 'string' && Object.prototype.hasOwnProperty.call(DEVICE_BY_ID, s); }
+  function normalizeSource(s) { return isDeviceSource(s) ? s : DEFAULT_SOURCE; }
+  function deviceLabel(s) { return DEVICE_BY_ID[normalizeSource(s)].label; }
+  function recordSource(r) {
+    if (!r) return DEFAULT_SOURCE;
+    if (isDeviceSource(r.device)) return r.device;
+    if (isDeviceSource(r.source)) return r.source;
+    return DEFAULT_SOURCE;
+  }
+  function round1(v) { return Math.round(v * 10) / 10; }
+  function isFiniteNum(v) { return typeof v === 'number' && isFinite(v); }
+  function isStable(r) { return !!r && r.ok !== false && isFiniteNum(r.bpm) && r.bpm > 0; }
+  function hrvOf(r, metric) {
+    if (!r || !isFiniteNum(r.rmssd) || r.rmssd <= 0) return null;
+    if (r.rmssdOk === false) return null;
+    const m = r.hrvMetric || HRV_DEFAULT_METRIC;
+    return m === metric ? r.rmssd : null;
+  }
+
+  /* 평균 · 중앙값 · 표본표준편차(n−1) · 최소/최대 */
+  function describe(arr) {
+    const n = arr.length;
+    if (!n) return { n: 0, mean: null, median: null, std: null, min: null, max: null };
+    const m = mean(arr);
+    let sq = 0, lo = arr[0], hi = arr[0];
+    for (let i = 0; i < n; i++) {
+      sq += (arr[i] - m) * (arr[i] - m);
+      if (arr[i] < lo) lo = arr[i];
+      if (arr[i] > hi) hi = arr[i];
+    }
+    return { n: n, mean: m, median: median(arr), std: n > 1 ? Math.sqrt(sq / (n - 1)) : 0, min: lo, max: hi };
+  }
+
+  /*
+   * 같은 source의 최근 windowDays일(기본 14일, 오늘 포함) 안정 측정만으로 BPM·HRV 기준선 산출.
+   *   options: { today: 'YYYY-MM-DD', windowDays: 14, minSamples: 3, hrvMetric: 'RMSSD' }
+   *   반환: { source, sourceLabel, hrvMetric, windowDays, minSamples, today, from, to,
+   *           n, hrvN, skippedUnstable, state: 'ready'|'calibrating', progress: 'N/3', remaining,
+   *           bpm: { n, mean, median, std, min, max }, hrv: { ... } }
+   */
+  function computePersonalBaseline(records, source, options) {
+    options = options || {};
+    const src = normalizeSource(source);
+    const windowDays = options.windowDays > 0 ? Math.floor(options.windowDays) : BASELINE_WINDOW_DAYS;
+    const minSamples = options.minSamples > 0 ? Math.floor(options.minSamples) : BASELINE_MIN_SAMPLES;
+    const hrvMetric = options.hrvMetric || HRV_DEFAULT_METRIC;
+    const recs = records || [];
+    let today = options.today;
+    if (!today) {
+      let latest = null;
+      for (let i = 0; i < recs.length; i++) {
+        const d = recs[i] && recs[i].date;
+        if (d && (!latest || d > latest)) latest = d;
+      }
+      today = latest || dateStr(new Date());
+    }
+    const fromExclusive = addDays(today, -windowDays);
+    const usable = [];
+    let skippedUnstable = 0;
+    for (let i = 0; i < recs.length; i++) {
+      const r = recs[i];
+      if (!r || !r.date) continue;
+      if (r.date > today || r.date <= fromExclusive) continue;
+      if (recordSource(r) !== src) continue;
+      if (!isStable(r)) { skippedUnstable++; continue; }
+      usable.push(r);
+    }
+    const bpmArr = usable.map(function (r) { return r.bpm; });
+    const hrvArr = [];
+    for (let i = 0; i < usable.length; i++) {
+      const h = hrvOf(usable[i], hrvMetric);
+      if (h != null) hrvArr.push(h);
+    }
+    const bpmStats = describe(bpmArr);
+    const hrvStats = describe(hrvArr);
+    const n = usable.length;
+    const state = n >= minSamples ? 'ready' : 'calibrating';
+    return {
+      source: src,
+      sourceLabel: DEVICE_BY_ID[src].label,
+      hrvMetric: hrvMetric,
+      windowDays: windowDays,
+      minSamples: minSamples,
+      today: today,
+      from: addDays(today, -windowDays + 1),
+      to: today,
+      n: n,
+      hrvN: hrvStats.n,
+      skippedUnstable: skippedUnstable,
+      bpm: bpmStats,
+      hrv: hrvStats,
+      state: state,
+      remaining: Math.max(0, minSamples - n),
+      progress: Math.min(n, minSamples) + '/' + minSamples
+    };
+  }
+
+  /* 기기 변경 직후 자동 재보정용 기준선 — 기본 최근 7일 · 최소 3회 */
+  function recalibrationBaseline(records, source, options) {
+    options = options || {};
+    return computePersonalBaseline(records, source, {
+      today: options.today,
+      windowDays: options.windowDays > 0 ? options.windowDays : RECALIBRATION_DAYS,
+      minSamples: options.minSamples,
+      hrvMetric: options.hrvMetric
+    });
+  }
+
+  const BADGE_LABEL = {
+    normal: '평소 범위',
+    elevated: '주의 · 상승',
+    lowered: '주의 · 하락'
+  };
+
+  function judge(deltaPct, thresholdPct) {
+    if (deltaPct == null) return 'normal';
+    if (deltaPct >= thresholdPct) return 'elevated';
+    if (deltaPct <= -thresholdPct) return 'lowered';
+    return 'normal';
+  }
+
+  function metricCompare(cur, baseStats, thresholdPct, unit) {
+    if (!isFiniteNum(cur) || cur <= 0 || !baseStats || !(baseStats.mean > 0)) {
+      return { deltaPct: null, deltaAbs: null, thresholdPct: thresholdPct, status: null, label: '—', unit: unit || '' };
+    }
+    const deltaPct = round1(((cur - baseStats.mean) / baseStats.mean) * 100);
+    const deltaAbs = round1(cur - baseStats.mean);
+    const status = judge(deltaPct, thresholdPct);
+    return { deltaPct: deltaPct, deltaAbs: deltaAbs, thresholdPct: thresholdPct, status: status, label: BADGE_LABEL[status], unit: unit || '' };
+  }
+
+  /*
+   * 현재 측정값을 개인 기준선과 비교 — 절대값이 아니라 변화율(%)과 해석 배지.
+   *   current: { bpm, rmssd, device|source, hrvMetric? }
+   *   baseline: computePersonalBaseline() 결과
+   *   options: { bpmThresholdPct: 5, hrvThresholdPct: 15, recalibrationBaseline }
+   *   반환 status/badge: normal | elevated | lowered | calibrating | recalibrating
+   */
+  function compareToBaseline(current, baseline, options) {
+    options = options || {};
+    current = current || {};
+    const curSrc = normalizeSource(current.device != null ? current.device : current.source);
+    const curMetric = current.hrvMetric || HRV_DEFAULT_METRIC;
+    const b = baseline || {};
+    const baseSrc = normalizeSource(b.source);
+    const minSamples = b.minSamples > 0 ? b.minSamples : BASELINE_MIN_SAMPLES;
+    const bpmThr = options.bpmThresholdPct > 0 ? options.bpmThresholdPct : 5;
+    const hrvThr = options.hrvThresholdPct > 0 ? options.hrvThresholdPct : 15;
+
+    /* 기기 변경 — 새 기기 기준으로 자동 재보정(기본 7일 · 3회), 이전 기기 기준선과 섞지 않는다 */
+    if (curSrc !== baseSrc) {
+      const rb = options.recalibrationBaseline || null;
+      const rn = rb ? rb.n : 0;
+      const rMin = (rb && rb.minSamples) || minSamples;
+      const rProg = Math.min(rn, rMin) + '/' + rMin;
+      return {
+        source: curSrc, sourceLabel: DEVICE_BY_ID[curSrc].label,
+        previousSource: baseSrc, previousSourceLabel: DEVICE_BY_ID[baseSrc].label,
+        hrvMetric: curMetric,
+        status: 'recalibrating', badge: 'recalibrating',
+        label: '기기 변경 · 재보정 중 ' + rProg + '회',
+        calibrating: true, ready: false, progress: rProg, remaining: Math.max(0, rMin - rn),
+        deltaPct: null, hrvDeltaPct: null, bpm: null, hrv: null,
+        message: '기기가 바뀌어 새 기기 기준으로 자동 재보정 중이에요 (' + rProg + '회 · 최근 ' + RECALIBRATION_DAYS + '일).'
+      };
+    }
+
+    const progress = b.progress || (Math.min(b.n || 0, minSamples) + '/' + minSamples);
+    const bpmCmp = metricCompare(current.bpm, b.bpm, bpmThr, 'BPM');
+    const hrvCmp = curMetric === (b.hrvMetric || HRV_DEFAULT_METRIC)
+      ? metricCompare(current.rmssd, b.hrv, hrvThr, 'ms')
+      : { deltaPct: null, deltaAbs: null, thresholdPct: hrvThr, status: null, label: '지표 다름', unit: 'ms' };
+
+    if (b.state !== 'ready') {
+      const rem = Math.max(0, minSamples - (b.n || 0));
+      return {
+        source: curSrc, sourceLabel: DEVICE_BY_ID[curSrc].label, hrvMetric: curMetric,
+        status: 'calibrating', badge: 'calibrating',
+        label: '보정 중 ' + progress + '회',
+        calibrating: true, ready: false, progress: progress, remaining: rem,
+        deltaPct: bpmCmp.deltaPct, hrvDeltaPct: hrvCmp.deltaPct, bpm: bpmCmp, hrv: hrvCmp,
+        message: '기준선 보정 중이에요 — 같은 기기로 ' + rem + '회 더 재면 평소 대비(%)가 시작돼요.'
+      };
+    }
+
+    let status = 'normal';
+    if (bpmCmp.status && bpmCmp.status !== 'normal') status = bpmCmp.status;
+    else if (hrvCmp.status && hrvCmp.status !== 'normal') status = hrvCmp.status;
+    return {
+      source: curSrc, sourceLabel: DEVICE_BY_ID[curSrc].label, hrvMetric: curMetric,
+      status: status, badge: status,
+      label: BADGE_LABEL[status],
+      calibrating: false, ready: true, progress: progress, remaining: 0,
+      deltaPct: bpmCmp.deltaPct, hrvDeltaPct: hrvCmp.deltaPct,
+      bpm: bpmCmp, hrv: hrvCmp,
+      message: '같은 기기 최근 ' + (b.windowDays || BASELINE_WINDOW_DAYS) + '일 평균(' + Math.round(b.bpm.mean) + ' BPM · ' + (b.hrv.mean != null ? Math.round(b.hrv.mean) + ' ms' : '—') + ') 대비 변화예요.'
+    };
+  }
+
   const Baseline = {
     dailyLatest: dailyLatest,
     baselineFromRecords: baselineFromRecords,
-    recomputeScores: recomputeScores
+    recomputeScores: recomputeScores,
+    DEVICE_SOURCES: DEVICE_SOURCES,
+    DEFAULT_SOURCE: DEFAULT_SOURCE,
+    BASELINE_WINDOW_DAYS: BASELINE_WINDOW_DAYS,
+    BASELINE_MIN_SAMPLES: BASELINE_MIN_SAMPLES,
+    RECALIBRATION_DAYS: RECALIBRATION_DAYS,
+    HRV_DEFAULT_METRIC: HRV_DEFAULT_METRIC,
+    HRV_METRIC_NOTE: HRV_METRIC_NOTE,
+    isDeviceSource: isDeviceSource,
+    normalizeSource: normalizeSource,
+    recordSource: recordSource,
+    deviceLabel: deviceLabel,
+    computePersonalBaseline: computePersonalBaseline,
+    recalibrationBaseline: recalibrationBaseline,
+    compareToBaseline: compareToBaseline
   };
 
   root.PulseCore = {
-    version: 1,
+    version: 1.1,
     PPG: PPG,
     Engine: Engine,
     Baseline: Baseline,
