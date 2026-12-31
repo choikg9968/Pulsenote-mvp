@@ -705,3 +705,23 @@ body.no-scroll { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* ---------- v1.3 워치 연동(Health Connect) ---------- */
+.chip-watch { color: #B9C6FF; background: rgba(143, 168, 255, 0.16); border-color: rgba(143, 168, 255, 0.45); }
+.watch-line { margin: 8px 2px 0; color: var(--text-2); line-height: 1.45; }
+.watch-available { margin: 10px 2px 0; color: var(--muted); }
+.watch-note { margin: 8px 2px 0; color: var(--text-2); }
+.watch-strip { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 12px 14px; }
+.watch-strip-info { min-width: 0; }
+.watch-strip-btn { flex: none; padding: 9px 12px; font-size: 12px; border-radius: 12px; }
+.watch-status { display: flex; flex-direction: column; gap: 4px; padding: 6px 0 4px; }
+.watch-stat-line { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--text-2); }
+.watch-stat-line b { color: var(--text); font-weight: 700; text-align: right; }
+.watch-sync-bits { color: var(--text-2); }
+.watch-miss { color: #FFD79A; }
+.watch-actions { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 4px; }
+.watch-actions .btn { width: 100%; }
+.watch-switch { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 4px; padding: 10px 12px; border-radius: 14px; background: rgba(143, 168, 255, 0.08); border: 1px solid rgba(143, 168, 255, 0.3); }
+.watch-switch .btn { width: 100%; }
+.watch-help { margin-top: 10px; padding: 0; border-top: 1px solid var(--line); }
+.watch-help-list { margin: 0 0 8px; padding: 0 0 0 18px; display: flex; flex-direction: column; gap: 5px; font-size: 12px; line-height: 1.5; color: var(--text-2); }

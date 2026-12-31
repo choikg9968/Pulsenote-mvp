@@ -20,6 +20,12 @@
  *    - 선두 r<=1 워밍업 프레임 트림(trimmedHead · 안전 한도 90프레임/20샘플 보존)
  *    - 완료 측정 최종 품질: 게이트 통과·비안정 → 실시간 measuring · 완료(final) fair(양호)
  *    - 앱 배선(final:true · 로그 메타 trimmedHead · 1.2.1 버전) · 토스트 z-index 최상단·안전 여백
+ * 5) v1.3.0 Android 워치 연동 MVP (Health Connect)
+ *    - 기기 소스 정합성: 미지 device 차단(unknown) · garmin/health_connect 등록 · RMSSD/SDNN 분리
+ *    - PulseCore.Watch: buildDailyRecord · buildDailyRecords · deriveRestingHr · mergeDailyRecord
+ *    - 삼성헬스 시나리오(HRV=0, restingHR=0, HR 시계열+Sleep+Steps만 존재) → HR 파생 RHR로 14일 기준선 정상
+ *    - js/health-sync.js: 웹 비활성 안전성(플러그인 호출 0) · 모의 Health Connect 14일 동기화 흐름
+ *    - 정책 문구(건강관리/웰니스 개인 추적 전용 · 보험 인수·신용·고용 판단 미사용) · 권한 5개
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -280,7 +286,7 @@ check(
   { cp: cp.hrvDeltaPct, co: co.hrvDeltaPct, statusP: cp.status, statusO: co.status }
 );
 
-/* SDNN은 RMSSD 기준선에 섞지 않음 · 레거시 phone_ppg 호환 · 기기 소스 5종 */
+/* SDNN은 RMSSD 기준선에 섞지 않음 · 레거시 phone_ppg 호환 · 기기 소스 7종(phone_ppg·galaxy_watch·apple_watch·oura_ring·garmin·health_connect·manual) */
 const sdn = [
   R("2026-12-25", 60, 50, { device: "manual", hrvMetric: "SDNN" }),
   R("2026-12-26", 60, 50, { device: "manual" }),
@@ -290,11 +296,11 @@ const bs = B.computePersonalBaseline(sdn, "manual", { today: today });
 const legacy = [R("2026-12-24", 60, 50), R("2026-12-25", 60, 50), R("2026-12-26", 60, 50)];
 const bl = B.computePersonalBaseline(legacy, "phone_ppg", { today: today });
 check(
-  "SDNN 분리(hrvN 2/3) · 레거시 기본 phone_ppg 호환 · 기기 소스 5종",
+  "SDNN 분리(hrvN 2/3) · 레거시 기본 phone_ppg 호환 · 기기 소스 7종",
   bs.n === 3 && bs.hrvN === 2 &&
     bl.n === 3 && bl.state === "ready" && B.recordSource(legacy[0]) === "phone_ppg" &&
     JSON.stringify(B.DEVICE_SOURCES.map((x) => x.id)) ===
-      JSON.stringify(["phone_ppg", "galaxy_watch", "apple_watch", "oura_ring", "manual"]),
+      JSON.stringify(["phone_ppg", "galaxy_watch", "apple_watch", "oura_ring", "garmin", "health_connect", "manual"]),
   { sdn: { n: bs.n, hrvN: bs.hrvN }, legacy: { n: bl.n, state: bl.state, src: B.recordSource(legacy[0]) },
     devices: B.DEVICE_SOURCES.map((x) => x.id) }
 );
@@ -304,7 +310,7 @@ check(
  * ==================================================================== */
 const NOTICE = "본 앱은 비의료 건강관리(웰니스) 참고용이며, 질병의 진단·치료·예방을 목적으로 하지 않습니다.";
 const FORBIDDEN = ["진단", "치료", "예방", "부정맥", "고혈압", "당뇨", "질환", "질병", "약물", "복용", "조절", "판정", "의심", "위험"];
-const FILES = ["index.html", "js/core-engine.js", "js/store.js", "js/charts.js", "js/app.js", "sw.js", "manifest.webmanifest", "README.md"];
+const FILES = ["index.html", "js/core-engine.js", "js/store.js", "js/health-sync.js", "js/charts.js", "js/app.js", "sw.js", "manifest.webmanifest", "privacypolicy.html", "README.md", "android-shell/README.md"];
 const srcMap = {};
 for (const f of FILES) srcMap[f] = read(f);
 
@@ -420,16 +426,17 @@ check(
   null
 );
 check(
-  "sw.js 캐시 버전 pulsenote-v6 · 구버전 v5 없음",
-  swSrc.includes("const CACHE = 'pulsenote-v6'") && !swSrc.includes("pulsenote-v5"),
+  "sw.js 캐시 버전 pulsenote-v7 · 구버전 v6 없음 · health-sync.js·privacypolicy.html 캐시 목록 포함",
+  swSrc.includes("const CACHE = 'pulsenote-v7'") && !swSrc.includes("pulsenote-v6") &&
+    swSrc.includes("'./js/health-sync.js'") && swSrc.includes("'./privacypolicy.html'"),
   null
 );
 check(
-  "v1.2.1 앱 배선: 완료 분석 final:true · 로그 메타 trimmedHead/trimmedHeadMs · appVersion/version 1.2.1",
+  "v1.3.0 앱 배선: 완료 분석 final:true · 로그 메타 trimmedHead/trimmedHeadMs · appVersion/version 1.3.0 · about v1.3.0",
   appSrc.includes("{ windowMs: totalMs, endT: totalMs, final: true }") &&
     appSrc.includes("trimmedHead:") && appSrc.includes("trimmedHeadMs:") &&
-    appSrc.includes("appVersion: '1.2.1'") && appSrc.includes("version: '1.2.1'") &&
-    appSrc.includes("PulseNote v1.2.1"),
+    appSrc.includes("appVersion: '1.3.0'") && appSrc.includes("version: '1.3.0'") &&
+    appSrc.includes("PulseNote v1.3.0"),
   null
 );
 const toastBlock = (cssSrc.match(/\.toast\s*\{[^}]*\}/) || [""])[0];
@@ -443,6 +450,402 @@ check(
 const secretRe = /(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
 const secretHits = FILES.filter((f) => secretRe.test(srcMap[f]));
 check("민감정보(토큰·키) 패턴 0건", secretHits.length === 0, secretHits);
+
+/* ======================================================================
+ * 5. v1.3.0 Android 워치 연동 MVP (Health Connect) — 순수 코어 + 어댑터
+ * ==================================================================== */
+const W = C.Watch;
+check(
+  "v1.3 PulseCore.Watch API 등록 (buildDailyRecord·buildDailyRecords·deriveRestingHr·mergeDailyRecord·mapOrigin·medianHrv·hrvMetricFor·isHrvMetricSwitch·sleepCategory·isWatchRecord)",
+  !!W && typeof W.buildDailyRecord === "function" && typeof W.buildDailyRecords === "function" &&
+    typeof W.deriveRestingHr === "function" && typeof W.mergeDailyRecord === "function" &&
+    typeof W.mapOrigin === "function" && typeof W.medianHrv === "function" &&
+    typeof W.hrvMetricFor === "function" && typeof W.isHrvMetricSwitch === "function" &&
+    typeof W.sleepCategory === "function" && typeof W.isWatchRecord === "function",
+  W ? Object.keys(W) : null
+);
+
+/* 미지 device 차단 — phone_ppg로 조용히 떨어뜨리지 않는다 */
+const unk = [
+  R("2026-12-25", 60, 50, { device: "smartphone_ppg" }),
+  R("2026-12-26", 61, 49, { device: "smartphone_ppg" }),
+  R("2026-12-27", 62, 48, { device: "smartphone_ppg" })
+];
+const unkBaseline = B.computePersonalBaseline(unk, "phone_ppg", { today });
+const unkCmp = B.compareToBaseline({ bpm: 60, rmssd: 50, device: "smartphone_ppg" }, b1);
+check(
+  "v1.3 미지 기기(device:'smartphone_ppg') → recordSource 'unknown' · phone_ppg 기준선에 안 썪임(skippedUnknown 3) · 비교는 unknown_device",
+  B.recordSource(unk[0]) === "unknown" && unkBaseline.n === 0 && unkBaseline.skippedUnknown === 3 &&
+    unkCmp.status === "unknown_device" && unkCmp.deltaPct === null && unkCmp.ready === false && unkCmp.source !== "phone_ppg",
+  { src: B.recordSource(unk[0]), n: unkBaseline.n, skippedUnknown: unkBaseline.skippedUnknown, cmp: { status: unkCmp.status, source: unkCmp.source } }
+);
+check(
+  "v1.3 미지 device 레코드가 썪여도 phone_ppg 기준선은 기존 레코드만 사용(평균 60)",
+  B.computePersonalBaseline(r1.concat(unk), "phone_ppg", { today }).bpm.mean === 60,
+  null
+);
+check(
+  "v1.3 origin 매핑: 삼성헬스→galaxy_watch · 가민→garmin · 오우라→oura_ring · 미지 패키지→health_connect(never phone_ppg) · 빈값→null",
+  W.mapOrigin("com.sec.android.app.shealth") === "galaxy_watch" &&
+    W.mapOrigin("com.garmin.android.apps.connectmobile") === "garmin" &&
+    W.mapOrigin("com.ouraring.oura") === "oura_ring" &&
+    W.mapOrigin("com.fitbit.FitBitMobile") === "health_connect" &&
+    W.mapOrigin("") === null && W.mapOrigin(null) === null,
+  null
+);
+check(
+  "v1.3 HRV 지표 기기별 고정: galaxy_watch→RMSSD · apple_watch→SDNN · health_connect→RMSSD",
+  W.hrvMetricFor("galaxy_watch") === "RMSSD" && W.hrvMetricFor("apple_watch") === "SDNN" && W.hrvMetricFor("health_connect") === "RMSSD",
+  null
+);
+const gm = [
+  R("2026-12-25", 52, 40, { device: "garmin" }),
+  R("2026-12-26", 52, 40, { device: "garmin" }),
+  R("2026-12-27", 52, 40, { device: "garmin" })
+];
+const bG = B.computePersonalBaseline(gm, "garmin", { today });
+const bGphone = B.computePersonalBaseline(gm, "phone_ppg", { today });
+const bHC = B.computePersonalBaseline(gm, "health_connect", { today });
+check(
+  "v1.3 garmin·health_connect 기기 소스 정식 등록 — 각자 별도 기준선(가민 3회 ready · 폰 0회 · health_connect 0회)",
+  B.isDeviceSource("garmin") && B.isDeviceSource("health_connect") && bG.state === "ready" && bG.n === 3 &&
+    bGphone.n === 0 && bHC.n === 0,
+  { garmin: { n: bG.n, state: bG.state }, phone: bGphone.n, hc: bHC.n }
+);
+const hrvPrev = { device: "apple_watch", hrvMetric: "SDNN", rmssd: 50, rmssdOk: true, date: "2026-12-30" };
+const hrvNew = { device: "apple_watch", hrvMetric: "RMSSD", rmssd: 45, rmssdOk: true, date: "2026-12-31" };
+const hrvOther = { device: "galaxy_watch", hrvMetric: "RMSSD", rmssd: 45, rmssdOk: true };
+check(
+  "v1.3 같은 기기 HRV 지표 전환(RMSSD↔SDNN) 감지 · 다른 기기는 전환 아님",
+  W.isHrvMetricSwitch(hrvPrev, hrvNew) === true && W.isHrvMetricSwitch(hrvPrev, hrvOther) === false &&
+    W.isHrvMetricSwitch({ device: "galaxy_watch", hrvMetric: "RMSSD", rmssd: null, rmssdOk: false }, hrvNew) === false,
+  null
+);
+
+/* buildDailyRecord 설계 픽스처 — RHR 52 / HRV [38,44,41] → 중앙값 41 / 수면 402분 → ok / 걸음 6842 */
+const hcDay = W.buildDailyRecord({
+  platform: "health_connect", date: "2026-12-31", anchorTs: Date.parse("2026-12-31T06:30:00+09:00"),
+  originPackages: ["com.sec.android.app.shealth"], restingHr: 52, hrvValues: [38, 44, 41],
+  hrvMetric: "RMSSD", sleepMinutes: 402, steps: 6842, syncedAt: "2026-12-31T07:31:12+09:00", appVersion: "1.3.0"
+});
+const rec0 = hcDay.record;
+check(
+  "v1.3 buildDailyRecord 픽스처: RHR 52 · HRV 중앙값 41 n=3 · 수면 402→ok · 걸음 6842 · galaxy_watch · dedupeKey hc:2026-12-31",
+  hcDay.reason === "ok" && rec0.bpm === 52 && rec0.rmssd === 41 && rec0.rmssdOk === true && rec0.hrvMetric === "RMSSD" &&
+    rec0.hrvSampleCount === 3 && rec0.sleep === "ok" && rec0.sleepMinutes === 402 && rec0.steps === 6842 &&
+    rec0.device === "galaxy_watch" && rec0.source === "health_connect" && rec0.restingHrSource === "recorded" &&
+    rec0.dedupeKey === "hc:2026-12-31" && rec0.quality === "watch" &&
+    rec0.provenance.originPackages[0] === "com.sec.android.app.shealth",
+  rec0
+);
+const noRhr = W.buildDailyRecord({ platform: "health_connect", date: "2026-12-31", restingHr: 0, hrvValues: [40], sleepMinutes: 400, steps: 100 });
+check("v1.3 buildDailyRecord: RHR 없음(0/null) → 레코드 미생성(no_rhr)", noRhr.record === null && noRhr.reason === "no_rhr", noRhr);
+const badDev = W.buildDailyRecord({ platform: "health_connect", date: "2026-12-31", restingHr: 52, device: "smartphone_ppg" });
+check("v1.3 buildDailyRecord: 미지 device 명시 → unknown_device 차단", badDev.record === null && badDev.reason === "unknown_device", badDev);
+check(
+  "v1.3 sleepCategory 컷: <360 short · 360–419 ok · ≥420 good · null→null",
+  W.sleepCategory(359) === "short" && W.sleepCategory(400) === "ok" && W.sleepCategory(419) === "ok" &&
+    W.sleepCategory(420) === "good" && W.sleepCategory(null) === null,
+  null
+);
+const hrvEmpty = W.buildDailyRecord({
+  platform: "health_connect", date: "2026-12-31", restingHr: 55, hrvValues: [], sleepMinutes: 380, steps: 3000,
+  originPackages: ["com.sec.android.app.shealth"], restingHrSource: "derived", restingHrMethod: "sleep_low_median", hrSampleCount: 12
+});
+check(
+  "v1.3 HRV 없음은 정상: rmssd null · rmssdOk false · hrvSampleCount 0 · HR 파생 필드·수면·걸음 정상",
+  hrvEmpty.reason === "ok" && hrvEmpty.record.rmssd === null && hrvEmpty.record.rmssdOk === false &&
+    hrvEmpty.record.hrvSampleCount === 0 && hrvEmpty.record.bpm === 55 && hrvEmpty.record.restingHrSource === "derived" &&
+    hrvEmpty.record.derivedRestingHr === 55 && hrvEmpty.record.sleep === "ok" && hrvEmpty.record.steps === 3000 &&
+    hrvEmpty.record.provenance.restingHrSource === "derived",
+  hrvEmpty.record
+);
+const merged0 = W.mergeDailyRecord([], rec0);
+const tagged = merged0.records.map((r) => Object.assign({}, r, { tags: ["카페인"], memo: "커피" }));
+const merged1 = W.mergeDailyRecord(tagged, Object.assign({}, rec0, { bpm: 50, steps: 7000 }));
+check(
+  "v1.3 mergeDailyRecord upsert: 같은 dedupeKey → update · 태그·메모·id 보존 · 새 값 반영",
+  merged0.action === "insert" && merged1.action === "update" && merged1.records.length === 1 &&
+    merged1.records[0].bpm === 50 && merged1.records[0].steps === 7000 && merged1.records[0].tags[0] === "카페인" &&
+    merged1.records[0].memo === "커피" && merged1.records[0].id === rec0.id,
+  merged1.record
+);
+
+/* deriveRestingHr — 수면 시간대 우선, 없으면 그날 하위 구간 중앙값 */
+const sleepStart = Date.parse("2026-12-30T23:30:00+09:00");
+const sleepEnd = Date.parse("2026-12-31T06:30:00+09:00");
+const sleepVals = [58, 52, 55, 50, 49, 53, 51, 54];
+const dayVals = [72, 80, 76, 84, 70, 78, 82, 74];
+const hrPts = [];
+sleepVals.forEach((v, i) => hrPts.push({ ts: sleepStart + 1800000 + i * 2700000, bpm: v }));
+dayVals.forEach((v, i) => hrPts.push({ ts: Date.parse("2026-12-31T13:00:00+09:00") + i * 1800000, bpm: v }));
+const derSleep = W.deriveRestingHr(hrPts, { sleepWindows: [{ startTs: sleepStart, endTs: sleepEnd }] });
+const derDay = W.deriveRestingHr(hrPts.filter((p) => p.ts > sleepEnd), { sleepWindows: [] });
+const derFew = W.deriveRestingHr(hrPts.slice(0, 2), {});
+check(
+  "v1.3 deriveRestingHr: 수면 창 샘플 8개 → 하위 15%(49,50) 중앙값 50(sleep_low_median) · 수면 창 없으면 그날 하위 중앙값(day_low_median) · 샘플 부족 → null",
+  derSleep.bpm === 50 && derSleep.method === "sleep_low_median" && derSleep.n === 8 &&
+    derDay.method === "day_low_median" && derDay.bpm != null && derDay.bpm >= 70 && derDay.bpm <= 80 &&
+    derFew.bpm === null && derFew.method === null,
+  { derSleep, derDay, derFew }
+);
+
+/* ---------- 삼성 헬스 시나리오: HRV=0 · restingHR=0, HR 시계열 + Sleep + Steps만 존재 (14일) ---------- */
+function pad2n(n) { return n < 10 ? "0" + n : "" + n; }
+function dstrOfUTC(d) { return d.getUTCFullYear() + "-" + pad2n(d.getUTCMonth() + 1) + "-" + pad2n(d.getUTCDate()); }
+const SAM_TODAY = "2026-12-31";
+const samRaw = { heartRate: [], restingHeartRate: [], heartRateVariability: [], sleep: [], steps: [] };
+for (let i = 13; i >= 0; i--) {
+  const dd = new Date(Date.UTC(2026, 11, 31));
+  dd.setUTCDate(dd.getUTCDate() - i);
+  const ds = dstrOfUTC(dd);
+  const prev = new Date(dd.getTime() - 86400000);
+  const ps = dstrOfUTC(prev);
+  samRaw.sleep.push({
+    dataType: "sleep", value: 422, unit: "minute",
+    startDate: ps + "T23:30:00+09:00", endDate: ds + "T06:30:00+09:00",
+    sourceId: "com.sec.android.app.shealth", sourceName: "Samsung Health", deviceType: "watch",
+    stages: [
+      { startDate: ps + "T23:30:00+09:00", endDate: ps + "T23:50:00+09:00", stage: "awake", durationMinutes: 20 },
+      { startDate: ps + "T23:50:00+09:00", endDate: ds + "T03:50:00+09:00", stage: "light", durationMinutes: 240 },
+      { startDate: ds + "T03:50:00+09:00", endDate: ds + "T05:20:00+09:00", stage: "deep", durationMinutes: 90 },
+      { startDate: ds + "T05:20:00+09:00", endDate: ds + "T06:30:00+09:00", stage: "rem", durationMinutes: 70 }
+    ],
+    hasStageData: true
+  });
+  [54, 52, 51, 50, 53].forEach((v, k) => {
+    samRaw.heartRate.push({
+      dataType: "heartRate", value: v, unit: "bpm",
+      startDate: ds + "T0" + (1 + k) + ":00:00+09:00", endDate: ds + "T0" + (1 + k) + ":00:00+09:00",
+      sourceId: "com.sec.android.app.shealth", sourceName: "Samsung Health", deviceType: "watch"
+    });
+  });
+  [72, 80, 76].forEach((v, k) => {
+    samRaw.heartRate.push({
+      dataType: "heartRate", value: v, unit: "bpm",
+      startDate: ds + "T1" + (2 + k) + ":00:00+09:00", endDate: ds + "T1" + (2 + k) + ":00:00+09:00",
+      sourceId: "com.sec.android.app.shealth", sourceName: "Samsung Health", deviceType: "watch"
+    });
+  });
+  samRaw.steps.push({
+    dataType: "steps", value: 6842, unit: "count",
+    startDate: ds + "T00:00:00+09:00", endDate: ds + "T23:59:00+09:00",
+    sourceId: "com.sec.android.app.shealth", sourceName: "Samsung Health", deviceType: "phone"
+  });
+}
+const samBuilt = W.buildDailyRecords(samRaw, { today: SAM_TODAY, days: 14, utcOffsetMinutes: 540, platform: "health_connect", syncedAt: "2026-12-31T08:00:00+09:00", appVersion: "1.3.0" });
+const samRecs = samBuilt.records;
+const samLast = samRecs.find((r) => r.date === SAM_TODAY) || null;
+check(
+  "v1.3 삼성헬스 시나리오(HRV=0, restingHR=0 · HR 시계열+Sleep+Steps만): 14일 모두 레코드 생성 · 전부 HR 파생 · HRV null 정상",
+  samRecs.length === 14 && samBuilt.stats.derivedRhrDays === 14 && samBuilt.stats.recordedRhrDays === 0 &&
+    samBuilt.stats.hrvDays === 0 && samBuilt.stats.noRhrDays === 0 && samBuilt.stats.unknownDeviceDays === 0 &&
+    samRecs.every((r) => r.restingHrSource === "derived" && r.derivedRestingHr > 0 && r.rmssd === null && r.rmssdOk === false &&
+      r.device === "galaxy_watch" && r.source === "health_connect" && r.hrvMetric === "RMSSD" && !(r.hrvSampleCount > 0)),
+  { n: samRecs.length, stats: samBuilt.stats, last: samLast }
+);
+check(
+  "v1.3 삼성헬스 시나리오: HR 시계열 파생 RHR(수면 중 하위 15% 중앙값 = 50) · 수면 400분(awake 20분 제외)→ok · 걸음 6842 · dedupeKey hc:2026-12-31",
+  !!samLast && samLast.bpm === 50 && samLast.sleepMinutes === 400 && samLast.sleep === "ok" && samLast.steps === 6842 &&
+    samLast.dedupeKey === "hc:2026-12-31" && samLast.provenance.restingHrSource === "derived" &&
+    samLast.provenance.restingHrMethod === "sleep_low_median" && samLast.provenance.hrSampleCount === 8,
+  samLast
+);
+const samBase = B.computePersonalBaseline(samRecs, "galaxy_watch", { today: SAM_TODAY, windowDays: 14, hrvMetric: "RMSSD" });
+const samCmp = B.compareToBaseline({ bpm: samLast.bpm, rmssd: samLast.rmssd, device: "galaxy_watch", hrvMetric: "RMSSD" }, samBase);
+const samScores = B.recomputeScores(samRecs.map((r) => Object.assign({}, r)));
+check(
+  "v1.3 삼성헬스 시나리오 기준선: HRV 0일이어도 RHR 14회로 ready · BPM 변화율 숫자 · HRV 변화율 null · 점수 유한",
+  samBase.state === "ready" && samBase.n === 14 && samBase.hrvN === 0 && samBase.hrv.mean === null &&
+    samBase.bpm.mean > 45 && samBase.bpm.mean < 55 && samBase.skippedUnknown === 0 &&
+    samCmp.ready === true && typeof samCmp.deltaPct === "number" && isFinite(samCmp.deltaPct) &&
+    samCmp.hrvDeltaPct === null && samCmp.status !== "unknown_device" &&
+    samScores.every((r) => isFinite(r.score) && r.score >= 0 && r.score <= 100),
+  { base: { state: samBase.state, n: samBase.n, hrvN: samBase.hrvN, bpm: samBase.bpm.mean }, cmp: { ready: samCmp.ready, deltaPct: samCmp.deltaPct, hrv: samCmp.hrvDeltaPct }, scores: samScores.slice(0, 3).map((r) => r.score) }
+);
+
+/* 직접 기록이 있으면 recorded 우선 · 걸음은 출처별 최대 1곳(합산 금지) · HRV는 중앙값(밤) */
+const recRaw = {
+  restingHeartRate: [
+    { dataType: "restingHeartRate", value: 53, startDate: "2026-12-31T06:10:00+09:00", endDate: "2026-12-31T06:10:00+09:00", sourceId: "com.sec.android.app.shealth", deviceType: "watch" },
+    { dataType: "restingHeartRate", value: 52, startDate: "2026-12-31T06:40:00+09:00", endDate: "2026-12-31T06:40:00+09:00", sourceId: "com.sec.android.app.shealth", deviceType: "watch" }
+  ],
+  heartRateVariability: [
+    { dataType: "heartRateVariability", value: 38, startDate: "2026-12-31T02:40:00+09:00", endDate: "2026-12-31T02:40:00+09:00", sourceId: "com.sec.android.app.shealth", deviceType: "watch" },
+    { dataType: "heartRateVariability", value: 44, startDate: "2026-12-31T03:55:00+09:00", endDate: "2026-12-31T03:55:00+09:00", sourceId: "com.sec.android.app.shealth", deviceType: "watch" },
+    { dataType: "heartRateVariability", value: 41, startDate: "2026-12-31T05:10:00+09:00", endDate: "2026-12-31T05:10:00+09:00", sourceId: "com.sec.android.app.shealth", deviceType: "watch" }
+  ],
+  sleep: [{ dataType: "sleep", value: 402, startDate: "2026-12-30T23:40:00+09:00", endDate: "2026-12-31T06:30:00+09:00", sourceId: "com.sec.android.app.shealth", deviceType: "watch" }],
+  steps: [
+    { dataType: "steps", value: 3000, startDate: "2026-12-31T08:00:00+09:00", endDate: "2026-12-31T12:00:00+09:00", sourceId: "com.sec.android.app.shealth", deviceType: "watch" },
+    { dataType: "steps", value: 3842, startDate: "2026-12-31T12:00:00+09:00", endDate: "2026-12-31T20:00:00+09:00", sourceId: "com.sec.android.app.shealth", deviceType: "watch" },
+    { dataType: "steps", value: 9999, startDate: "2026-12-31T08:00:00+09:00", endDate: "2026-12-31T20:00:00+09:00", sourceId: "com.google.android.apps.fitness", deviceType: "phone" }
+  ],
+  heartRate: []
+};
+const recBuilt = W.buildDailyRecords(recRaw, { today: SAM_TODAY, days: 14, utcOffsetMinutes: 540, platform: "health_connect", syncedAt: "2026-12-31T08:00:00+09:00", appVersion: "1.3.0" });
+const recDay = recBuilt.records[0];
+check(
+  "v1.3 직접 RHR 기록 우선(마지막 값 52 · recorded) · HRV 중앙값 41 n=3 · 수면 402 → ok · 걸음은 출처별 최대 1곳(9999, 합산 안 함)",
+  recBuilt.records.length === 1 && recDay.bpm === 52 && recDay.restingHrSource === "recorded" && recDay.derivedRestingHr === null &&
+    recDay.rmssd === 41 && recDay.hrvSampleCount === 3 && recDay.sleep === "ok" && recDay.sleepMinutes === 402 && recDay.steps === 9999 &&
+    recDay.device === "galaxy_watch" && recDay.hrvWindow === "overnight" && recDay.provenance.restingHrSource === "recorded",
+  recDay
+);
+
+/* ======================================================================
+ * 6. js/health-sync.js 어댑터 — 웹 비활성 안전성 · 모의 Health Connect 14일 동기화
+ * ==================================================================== */
+const healthSrc = read("js/health-sync.js");
+vm.runInContext(healthSrc, sandbox, { filename: "js/health-sync.js" });
+const HS = sandbox.HealthSync;
+check(
+  "v1.3 health-sync.js 로드: 읽기 권한 5개(READ_HEART_RATE 포함) · 쓰기 0 · read 타입에 heartRate 포함 · 서버 호출 0",
+  !!HS && JSON.stringify(HS.PERMISSIONS) === JSON.stringify([
+      "android.permission.health.READ_HEART_RATE",
+      "android.permission.health.READ_RESTING_HEART_RATE",
+      "android.permission.health.READ_HEART_RATE_VARIABILITY",
+      "android.permission.health.READ_SLEEP",
+      "android.permission.health.READ_STEPS"
+    ]) &&
+    JSON.stringify(HS.READ_TYPES) === JSON.stringify(["heartRate", "restingHeartRate", "heartRateVariability", "sleep", "steps"]) &&
+    Array.isArray(HS.WRITE_TYPES) && HS.WRITE_TYPES.length === 0 &&
+    healthSrc.includes("write: WRITE_TYPES") && !/fetch\s*\(|XMLHttpRequest|sendBeacon/.test(healthSrc),
+  HS ? HS.PERMISSIONS : null
+);
+check("v1.3 health-sync.js 문법 검사(new vm.Script)", (() => { try { new vm.Script(healthSrc); return true; } catch (e) { return false; } })(), null);
+check(
+  "v1.3 웹 환경(no Capacitor): isNative false · isSupported false · isAvailable false · readRaw 빈 결과(예외 없음) · connectAndSync → unsupported(플러그인 호출 0)",
+  HS.isNative() === false && HS.isSupported() === false &&
+    (await HS.isAvailable()).available === false &&
+    (await HS.requestAuthorization()) === null && (await HS.checkAuthorization()) === null &&
+    (await HS.openHealthConnectSettings()) === false &&
+    JSON.stringify((await HS.readRaw(14, "2026-12-31T08:00:00+09:00")).heartRate) === "[]" &&
+    (await HS.connectAndSync({ records: [], today: { date: "2026-12-31", tags: [], sleep: "ok", memo: "" }, settings: {} }, {})).code === "unsupported",
+  null
+);
+
+/* 모의 Health Connect 플러그인 — index.html이 불러오는 순서 그대로(코어→어댑터) */
+const hsCalls = [];
+const hsRaw = {
+  heartRate: samRaw.heartRate,
+  restingHeartRate: [],
+  heartRateVariability: [],
+  sleep: samRaw.sleep,
+  steps: samRaw.steps
+};
+let hsGrant = null;
+const hsMock = {
+  isAvailable: async () => ({ available: true, platform: "android" }),
+  checkAuthorization: async () => hsGrant || ({ readAuthorized: [], readDenied: HS.READ_TYPES.slice(), writeAuthorized: [], writeDenied: [] }),
+  requestAuthorization: async (o) => {
+    hsCalls.push({ fn: "requestAuthorization", read: o.read, write: o.write });
+    hsGrant = { readAuthorized: o.read.slice(), readDenied: [], writeAuthorized: [], writeDenied: [] };
+    return hsGrant;
+  },
+  readSamples: async (o) => {
+    hsCalls.push({ fn: "readSamples", dataType: o.dataType, limit: o.limit });
+    return { samples: hsRaw[o.dataType] || [] };
+  },
+  openHealthConnectSettings: async () => { hsCalls.push({ fn: "openHealthConnectSettings" }); },
+  showPrivacyPolicy: async () => { hsCalls.push({ fn: "showPrivacyPolicy" }); }
+};
+sandbox.Capacitor = { isNativePlatform: () => true, Plugins: { Health: hsMock } };
+const mkState = () => ({
+  version: 1, records: [],
+  today: { date: SAM_TODAY, tags: ["카페인"], sleep: "short", memo: "아침 메모" },
+  settings: { reminderOn: true, reminderTime: "08:00", deviceSource: "phone_ppg", deviceChangedAt: null, measureSeconds: 30, watchSync: null }
+});
+const st1 = mkState();
+const res1 = await HS.connectAndSync(st1, { today: SAM_TODAY, now: "2026-12-31T08:00:00+09:00", utcOffsetMinutes: 540 });
+const reqCall = hsCalls.find((c) => c.fn === "requestAuthorization");
+const readTypes = hsCalls.filter((c) => c.fn === "readSamples").map((c) => c.dataType).sort();
+check(
+  "v1.3 모의 Health Connect 14일 동기화: 권한 read 5종·write [] 요청 → 샘플 5종 읽기 → 14일 레코드 머지 → recompute → watchSync 저장",
+  HS.isNative() === true && HS.isSupported() === true && res1.ok === true && res1.received === 14 && res1.inserted === 14 &&
+    !!reqCall && JSON.stringify(reqCall.read) === JSON.stringify(HS.READ_TYPES) && JSON.stringify(reqCall.write) === "[]" &&
+    JSON.stringify(readTypes) === JSON.stringify(["heartRate", "heartRateVariability", "restingHeartRate", "sleep", "steps"]) &&
+    st1.records.length === 14 && st1.settings.watchSync && st1.settings.watchSync.received === 14 &&
+    st1.settings.watchSync.derivedRhrDays === 14 && st1.settings.watchSync.hrvDays === 0 &&
+    st1.records.every((r) => r.device === "galaxy_watch" && r.source === "health_connect" && r.restingHrSource === "derived" && r.rmssd === null),
+  { res: res1 && { ok: res1.ok, received: res1.received, inserted: res1.inserted, stats: res1.stats }, watchSync: st1.settings.watchSync }
+);
+check(
+  "v1.3 동기화 후: 오늘 워치 레코드에 오늘 태그·메모 보존 · 오늘 수면이 워치 수면(ok)으로 맞춰짐 · 점수 유한 · 오늘 샘플 자리표시자 제거",
+  (() => {
+    const t = st1.records.find((r) => r.date === SAM_TODAY);
+    return !!t && t.tags[0] === "카페인" && t.memo === "아침 메모" && st1.today.sleep === "ok" &&
+      st1.records.every((r) => isFinite(r.score) && r.isSample === false);
+  })(),
+  st1.records.find((r) => r.date === SAM_TODAY)
+);
+const res2 = await HS.sync(st1, { today: SAM_TODAY, now: "2026-12-31T08:30:00+09:00", utcOffsetMinutes: 540, raw: hsRaw });
+check(
+  "v1.3 재동기화(멱등 upsert): 14건 모두 update · inserted 0 · 레코드 14건 유지 · 태그 보존",
+  res2.ok === true && res2.received === 14 && res2.inserted === 0 && res2.updated === 14 && st1.records.length === 14 &&
+    (st1.records.find((r) => r.date === SAM_TODAY).tags[0] === "카페인"),
+  { ok: res2.ok, received: res2.received, inserted: res2.inserted, updated: res2.updated }
+);
+check(
+  "v1.3 어댑터 표시 도우미: lastSyncedAt · watchDaysInRange(14)=14 · latestWatchDevice=galaxy_watch",
+  HS.lastSyncedAt(st1) === new Date("2026-12-31T08:30:00+09:00").toISOString() && HS.watchDaysInRange(st1, 14, SAM_TODAY) === 14 &&
+    HS.latestWatchDevice(st1) === "galaxy_watch",
+  { at: HS.lastSyncedAt(st1), days: HS.watchDaysInRange(st1, 14, SAM_TODAY), dev: HS.latestWatchDevice(st1) }
+);
+/* 권한이 일부만 허용(HRV·안정시 심박 거부)되어도 계속 동작 */
+const st2 = mkState();
+hsGrant = { readAuthorized: ["heartRate", "sleep", "steps"], readDenied: ["restingHeartRate", "heartRateVariability"], writeAuthorized: [], writeDenied: [] };
+const res3 = await HS.connectAndSync(st2, { today: SAM_TODAY, now: "2026-12-31T08:00:00+09:00", utcOffsetMinutes: 540 });
+check(
+  "v1.3 권한 일부만 허용(HRV·안정시 심박 거부)되어도 HR 시계열 파생으로 14일 동기화 성공",
+  res3.ok === true && res3.received === 14 && st2.records.length === 14 &&
+    st2.records.every((r) => r.restingHrSource === "derived" && r.rmssdOk === false),
+  { ok: res3.ok, code: res3.code, received: res3.received }
+);
+check(
+  "v1.3 모든 권한 거부 시: ok false · code denied · 기존 데이터 그대로(폰 PPG로 계속 동작)",
+  await (async () => {
+    hsGrant = { readAuthorized: [], readDenied: HS.READ_TYPES.slice(), writeAuthorized: [], writeDenied: [] };
+    const hsMockDeny = Object.assign({}, hsMock, {
+      requestAuthorization: async () => ({ readAuthorized: [], readDenied: HS.READ_TYPES.slice(), writeAuthorized: [], writeDenied: [] }),
+      readSamples: async () => ({ samples: [] })
+    });
+    sandbox.Capacitor = { isNativePlatform: () => true, Plugins: { Health: hsMockDeny } };
+    const st3 = mkState();
+    const r = await HS.connectAndSync(st3, { today: SAM_TODAY, now: "2026-12-31T08:00:00+09:00", utcOffsetMinutes: 540 });
+    sandbox.Capacitor = { isNativePlatform: () => true, Plugins: { Health: hsMock } };
+    return r.ok === false && r.code === "denied" && st3.records.length === 0 && st3.settings.watchSync === null;
+  })(),
+  null
+);
+
+/* ---------- v1.3 정적 점검 — 배선·문구 ---------- */
+const healthSrc2 = srcMap["js/health-sync.js"];
+const privSrc = srcMap["privacypolicy.html"];
+check(
+  "v1.3 웹/앱 배선: index.html에 js/health-sync.js · app.js 워치 카드/동기화 버튼/웹 안내(Android 앱에서 사용 가능) · Capacitor.isNativePlatform 분기",
+  idxSrc.includes('<script src="js/health-sync.js"></script>') &&
+    appSrc.includes('id="watch-card"') && appSrc.includes('data-action="watch-connect"') &&
+    appSrc.includes("Android 앱에서 사용 가능") && appSrc.includes("워치 연동 · Health Connect") &&
+    appSrc.includes("Galaxy Watch 4") && appSrc.includes("Health Connect 설정 열기") &&
+    healthSrc2.includes("isNativePlatform") && healthSrc2.includes("Capacitor.Plugins"),
+  null
+);
+check(
+  "v1.3 정책 문구: 건강관리(웰니스) 개인 추적 전용 · 보험 인수·신용·고용 판단에 사용되지 않음 (앱 설정 카드 + 개인정보처리방침)",
+  appSrc.includes("건강관리(웰니스) 개인 추적 전용이며") && appSrc.includes("보험 인수 · 신용 · 고용 판단에 사용되지 않아요") &&
+    privSrc.includes("건강관리·웰니스 개인 추적 전용이며, 보험 인수 · 신용 · 고용 판단에 사용하지 않습니다") &&
+    privSrc.includes(NOTICE) && privSrc.includes("외부로 전송하지 않습니다") && privSrc.includes("READ_HEART_RATE") === false &&
+    healthSrc2.includes("READ_HEART_RATE"),
+  null
+);
+check(
+  "v1.3 app.js 워치 UI: 오늘 기준 기기 레코드(todayRecordFor)로 비교 · HRV 지표 라벨 · HR 파생 표시 · 워치 배지",
+  appSrc.includes("Store.todayRecordFor(S, src)") && appSrc.includes("hrvMetricLabel") &&
+    appSrc.includes("HR 파생") && appSrc.includes("watchSourceLabel") && appSrc.includes("chip-watch") &&
+    srcMap["js/store.js"].includes("todayRecordFor"),
+  null
+);
 
 /* ---------- 요약 ---------- */
 const total = passed + failures.length;

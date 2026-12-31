@@ -40,7 +40,7 @@
       version: APP_VERSION,
       records: [],
       today: { date: todayStr(), tags: [], sleep: 'ok', memo: '' },
-      settings: { reminderOn: true, reminderTime: '08:00', deviceSource: 'phone_ppg', deviceChangedAt: null, measureSeconds: 30 }
+      settings: { reminderOn: true, reminderTime: '08:00', deviceSource: 'phone_ppg', deviceChangedAt: null, measureSeconds: 30, watchSync: null }
     };
   }
 
@@ -69,6 +69,8 @@
       if (typeof s.settings.deviceChangedAt !== 'string') s.settings.deviceChangedAt = null;
       /* v1.2 측정 모드 — 30초(기본) / 60초(HRV 권장). 기존 저장소(필드 없음)는 30초로 호환 */
       if (s.settings.measureSeconds !== 60) s.settings.measureSeconds = 30;
+      /* v1.3 워치(Health Connect) 마지막 동기화 기록 — 없으면 null */
+      if (!s.settings.watchSync || typeof s.settings.watchSync !== 'object') s.settings.watchSync = null;
       return s;
     } catch (e) {
       return null;
@@ -110,6 +112,26 @@
     let best = null;
     state.records.forEach(function (r) { if (r.date === t && (!best || r.ts > best.ts)) best = r; });
     return best;
+  }
+
+  /*
+   * v1.3 기기별 대표 레코드 — 기준 기기(src)의 오늘 레코드가 있으면 그걸, 없으면 그 기기의 가장 최근 레코드.
+   * 기존 todayRecord()는 기기를 가리지 않아, 기준 기기=갤럭시워치인데 오늘 최신이 폰 PPG이면
+   * compareToBaseline이 "기기 변경 · 재보정 중"을 잘못 띄우던 문제가 있었다.
+   */
+  function todayRecordFor(state, src) {
+    const B = global.PulseCore && global.PulseCore.Baseline;
+    if (!B) return null;
+    const want = B.normalizeSource(src);
+    const t = todayStr();
+    let todayBest = null;
+    let latest = null;
+    state.records.forEach(function (r) {
+      if (!r || B.recordSource(r) !== want) return;
+      if (r.date === t && (!todayBest || r.ts > todayBest.ts)) todayBest = r;
+      if (!latest || r.ts > latest.ts) latest = r;
+    });
+    return todayBest || latest;
   }
 
   function recordById(state, id) {
@@ -258,6 +280,7 @@
     baselineFor: baselineFor,
     recomputeAllScores: recomputeAllScores,
     todayRecord: todayRecord,
+    todayRecordFor: todayRecordFor,
     recordById: recordById,
     deleteRecord: deleteRecord,
     addRecord: addRecord,

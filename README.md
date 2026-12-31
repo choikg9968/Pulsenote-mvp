@@ -1,12 +1,13 @@
-# PulseNote — 오늘의 컨디션·회복 코치 (프로토타입 v1.2.1 — 실기기 실측 버그 수정: 최종 품질·워밍업 트림·토스트)
+# PulseNote — 오늘의 컨디션·회복 코치 (프로토타입 v1.3.0 — Android 워치 연동 MVP: Health Connect)
 
 > **"복잡한 숫자 20개 대신, 30초 체크 → 오늘 컨디션 점수 1개 + 오늘 바로 할 행동 1줄."**
 > v1.1: 신호 품질 게이트(저관류·불안정 차단)에 더해, **기기마다 달라도 같은 기기·같은 지표의 최근 14일 개인 평균 대비 변화율(%)**로 일관되게 추적합니다.
 > v1.1.1: 신호 품질 튜닝 표현을 「공개 PPG 데이터셋(BIDMC) 기반 신호 품질 튜닝」으로 순화하고, 식약처 지침서 공식 명칭(`지침서-0091-03`, 2026-02-12 개정)으로 교정했습니다. 측정 중·결과 하단에 실기기 물리 측정용 **신호 세기(perf)** 1줄을 표시하고, GitHub Actions CI(문법 검사·코어 단위 검증·금지 문구 스캔)를 추가했습니다.
 > v1.2: 측정 화면에 **손가락 3줄 가이드(위치·압력·움직임)** 와 실패 시 원탭 **「다시 측정하기」 + 이유별 팁**, **30초 (기본) / 60초 (HRV 권장)** 모드 토글, 최근 측정의 **{t, r} 원시 샘플 로그 JSON 저장**(기기명·목표 fps/초·perf·상태·사유, 로컬 생성·서버 전송 0), 홈의 접이식 **14일 기준선 온보딩** 안내를 추가했습니다. 비의료 표현(「간이 RMSSD 추정」 + 상대 기준선 %)은 그대로 유지합니다.
 > v1.2.1: 실기기 4조건 실측 로그에서 찾은 버그를 고쳤습니다 — ① 완료된 측정 결과·JSON 메타의 `quality`가 `measuring`(측정 중)으로 남던 문제(완료 호출 `final: true`에서는 게이트 통과·비안정 결과를 최종 품질 **`fair`(양호)**로 확정), ② 카메라 선두 `r <= 1` 워밍업 프레임을 안전하게 제거(`trimmedHead`·`trimmedHeadMs`로 기록, 최대 90프레임·20샘플 보존), ③ 토스트가 버튼 뒤에 겹치지 않도록 `z-index` 최상단(1000) · 하단 탭바 위 안전 여백(`calc(84px + env(safe-area-inset-bottom))`). 캐시 `pulsenote-v6`.
+> v1.3.0 (Android 워치 연동 MVP): `android-shell/`(Capacitor 9 + `@capgo/capacitor-health`)로 감싼 Android 앱에서 **Health Connect 읽기 전용 5권한**(심박 · 안정시 심박 · HRV(RMSSD) · 수면 · 걸음)으로 최근 14일을 자동 동기화합니다. 삼성헬스 → Health Connect에 HRV · 안정시 심박이 없어도 **일반 심박(HR) 시계열에서 안정시 심박을 파생(`restingHrSource:'derived'`)**하고, HRV가 비어 있는 것은 정상 케이스로 처리합니다. 웹(PWA)에서는 `window.Capacitor`가 없어 워치 카드가 "Android 앱에서 사용 가능" 안내만 보이고 기존 카메라 PPG 흐름은 그대로입니다. 캐시 `pulsenote-v7`.
 
-모바일 우선(390×844) **웹/PWA 프로토타입**입니다. 의존성 0(순수 HTML/CSS/JS), 서버 0, 비용 `$0`,
+모바일 우선(390×844) **웹/PWA 프로토타입 + Android 워치 연동 껍데기**입니다. 웹은 의존성 0(순수 HTML/CSS/JS), 서버 0, 비용 `$0`,
 모든 기록은 브라우저 `localStorage`에만 저장되며 **영상·생체 데이터를 외부로 전송하지 않습니다.**
 
 - 프로젝트 위치: `vital-wellness-app/prototype/` (기존 프로젝트와 완전 분리)
@@ -53,12 +54,15 @@ prototype/
 ├── css/styles.css           # 다크 웰니스 테마 (디자인 토큰·컴포넌트)
 ├── js/
 │   ├── core-engine.js       # ★ 순수 코어(PulseCore): PPG 신호처리·데모 파형, 7일 기준선, 점수, 1줄 행동 규칙 — DOM·localStorage·타이머·네트워크 의존 0 (브라우저/Node 단독 실행)
-│   ├── store.js             # [UI·저장 계층] localStorage 영속화, 샘플 10일, 내보내기, esc() — 계산은 PulseCore에 위임
+│   ├── store.js             # [UI·저장 계층] localStorage 영속화, 샘플 10일, 내보내기, esc(), todayRecordFor(기기별 대표 레코드) — 계산은 PulseCore에 위임
+│   ├── health-sync.js       # [UI·브리지 계층] 워치 어댑터 — Capacitor 네이티브에서만 @capgo/capacitor-health 호출(웹 비활성), 14일 동기화 → PulseCore.Watch → 머지·재계산
 │   ├── charts.js            # [UI 계층] 의존성 없는 SVG 라인 차트
-│   └── app.js               # [UI 계층] 화면 렌더링 · 이벤트 · 카메라/데모 측정 세션 (PulseCore 소비)
+│   └── app.js               # [UI 계층] 화면 렌더링 · 이벤트 · 카메라/데모 측정 세션 · 워치 연동 카드 (PulseCore 소비)
 ├── icons/                   # icon.svg + icon-192.png / icon-512.png (tests/make_icons.py로 생성)
 ├── manifest.webmanifest     # PWA 매니페스트 (standalone)
-├── sw.js                    # 오프라인 캐시 서비스 워커
+├── sw.js                    # 오프라인 캐시 서비스 워커 (pulsenote-v7)
+├── privacypolicy.html       # Health Connect 개인정보처리방침 (GitHub Pages 공개 URL · APK assets에도 복사)
+├── android-shell/           # Capacitor 9 Android 껍데기 — package.json · capacitor.config.json · build-sync.mjs · patch-android.mjs · health-connect/ 권한 사유 템플릿 · README.md
 ├── tests/
 │   ├── verify.py            # Playwright 실증 검증 (390×844)
 │   ├── verify-report.json   # 최근 검증 결과 (통과 수·측정값)
@@ -171,12 +175,25 @@ prototype/
 
 ---
 
-## 7. 워치 연동(2단계) 및 확장 포인트
+## 7. 워치 연동 — v1.3.0 Android Health Connect MVP · 확장 포인트
 
-| 확장 | 1단계(현재, 웹 프로토타입) | 2단계(본편 앱) 연결 지점 |
+### 7.1 1단계 구현 범위 (완료 · 2026-12-31)
+
+- **네이티브 껍데기**: `android-shell/` (Capacitor 9.2 + `@capacitor/android` + `@capgo/capacitor-health` 9.0.1). 루트 정적 웹 자산은 `build-sync.mjs`로 `www/`에 그대로 복사하며 GitHub Pages PWA는 수정 없이 유지합니다.
+- **읽기 전용 최소 권한 5개** (쓰기 0 · 최근 14일 · Health Connect 기본 조회 한도 30일 이내): `READ_HEART_RATE` · `READ_RESTING_HEART_RATE` · `READ_HEART_RATE_VARIABILITY` · `READ_SLEEP` · `READ_STEPS`. `patch-android.mjs`가 플러그인이 병합하는 나머지 health 권한(WRITE_* 포함)을 `tools:node="remove"`로 제거합니다.
+- **삼성헬스 → Health Connect 공식 매핑에는 HRV(RMSSD) · 안정시 심박(RHR)이 없습니다.** 그래서 RHR 기록이 없으면 일반 심박(HR) 시계열에서 안정시 심박을 계산(`PulseCore.Watch.deriveRestingHr`: 수면 시간대 샘플 5개 이상이면 하위 15% 중앙값 `sleep_low_median`, 아니면 그날 하위 15% 중앙값 `day_low_median`)해 `restingHrSource: 'derived'`로 붙입니다. 직접 기록이 있으면 그 값을 우선합니다(`recorded`).
+- **HRV가 비어 있는 것은 정상**: `rmssd:null · rmssdOk:false`로 레코드를 만들고 휴식심박(파생 포함) · 수면 · 걸음만으로 14일 기준선 · 변화율 · 점수가 동작합니다.
+- **HRV 지표 분리**: Android Health Connect = `RMSSD`, Apple HealthKit = `SDNN` 고정. 환산 · 혼용 금지, 같은 기기에서 지표가 바뀌면 `hrvSwitch` 재보정 트리거.
+- **기기 소스 정합성**: `DEVICE_SOURCES` 7종(`phone_ppg` · `galaxy_watch` · `apple_watch` · `oura_ring` · `garmin` · `health_connect` · `manual`). 알 수 없는 device 문자열은 `phone_ppg`로 조용히 떨어뜨리지 않고 `unknown`으로 차단합니다(`recordSource` · `compareToBaseline` → `unknown_device`). `baselineContext()`는 기준 기기의 레코드(`Store.todayRecordFor`)만 비교해 기기 변경 재보정 오표시를 없앴습니다.
+- **UI**: 설정 → `워치 연동 · Health Connect` 카드(상태 · 마지막 동기화 · 14일 수신 일수 · HR 파생 일수 · HRV 없음(정상) · 권한 5개 버튼 · Galaxy Watch 4 → Samsung Health → Health Connect 순서 `<details>` · 정책 문구), 홈의 워치 요약 1줄 · 연동 스트립(네이티브만), 기록 목록의 `워치 자동 · 갤럭시워치` 배지와 수면 시간 · 걸음 수 표시. 웹에서는 "Android 앱에서 사용 가능" 안내만 보입니다.
+- **정책 문구**: "건강관리(웰니스) 개인 추적 전용이며, 보험 인수 · 신용 · 고용 판단에 사용되지 않아요." + 기존 비의료 웰니스 고지 + 개인정보처리방침 `privacypolicy.html`.
+
+### 7.2 2단계 이후 연결 지점
+
+| 확장 | 1단계(현재) | 2단계(본편 앱) 연결 지점 |
 | --- | --- | --- |
-| **Android Health Connect** | 설정 화면 `준비 중` 카드만 표시 | 네이티브 래퍼(React Native / Flutter 등)에서 Health Connect 권한 후 심박·HRV·수면을 읽어 `source: 'health_connect'` 레코드로 `Store.addRecord(state, rec)` 호출. 레코드 스키마·점수 엔진·차트는 그대로 재사용 |
-| **Apple HealthKit** | 설정 화면 `준비 중` 카드만 표시 | HealthKit `HKQuantityType(.heartRate)`, `.heartRateVariabilitySDNN`(또는 RMSSD 지원 시), `.sleepAnalysis` → 같은 레코드 형식으로 주입 |
+| **Android Health Connect** | **v1.3.0 구현**: `android-shell/`(Capacitor 9) + `js/health-sync.js` + `PulseCore.Watch` — 읽기 5권한 · 최근 14일 자동 동기화 · HRV 없음/HR 파생 RHR 정상 처리 | 앱 시작 동기화 유지 + WorkManager 백그라운드 워커(2단계) · 아침 로컬 알림 · Play 등록($25 + 12명×14일 closed test) 호출. 레코드 스키마·점수 엔진·차트는 그대로 재사용 |
+| **Apple HealthKit** | 설정 화면 `준비 중`(3단계) | HealthKit `HKQuantityType(.heartRate)`, `.heartRateVariabilitySDNN`(또는 RMSSD 지원 시), `.sleepAnalysis` → 같은 레코드 형식으로 주입 |
 | **운동인 모드(2안)** | 설정 화면 미리보기 카드 | 같은 `records`/`Engine.computeScore` 공유. 경기·운동 전후 비교 뷰와 회복 타이머는 `tags`에 `경기`/`훈련`을 추가하고 별도 화면만 얹으면 됨 (SwingCheck 연동 여지) |
 | **가족 안심 보드(3안)** | 설정 화면 미리보기 카드 | 원시 생체 데이터 대신 **하루 1회 요약(점수·상태 배지·1줄 행동)** 만 공유. 계정·공유가 필요해지면 `Supabase` 전환 (현재는 로컬 전용) |
 
@@ -209,6 +226,7 @@ python3 tests/verify.py          # 필요: Python playwright + Chromium (pip ins
 - 결과: **124/124 체크 통과** — 상세 수치·라벨·통과 내역은 `tests/verify-report.json` 참조
 - **GitHub Actions CI** (`.github/workflows/ci.yml`, 배포 저장소): `main` push / PR마다 Node.js 24에서 `node --check` 5개 파일 문법 검사 → `tests/ci_check.mjs`(PulseCore 단위 검증 + 금지 의료 문구·오인 표현 0건 스캔). 의존성 0, 10~20초 내 완료.
 - 검증 내용:
+  - **v1.3.0 워치 연동**: `tests/ci_check.mjs` **62/62** — ① 미지 device(`smartphone_ppg`) → `unknown` 차단 · phone_ppg 기준선 안 썪임 · 비교 `unknown_device`, ② `garmin` · `health_connect` 기기 소스 등록, ③ RMSSD/SDNN 분리 · 지표 전환 감지, ④ `buildDailyRecord` 픽스처(RHR 52 · HRV [38,44,41]→41 · 수면 402→ok · 걸음 6842 · galaxy_watch), ⑤ `deriveRestingHr`(수면 창 우선 · 하위 15% 중앙값), ⑥ **삼성헬스 시나리오(HRV=0 · restingHR=0 · HR 시계열 + Sleep + Steps만, 14일)** → 전부 HR 파생 레코드 · HRV null 정상 · 기준선 ready · 점수 유한, ⑦ 모의 Health Connect 14일 동기화(read 5종 · write [] → 14일 머지 → recompute → watchSync · 재동기화 멱등 upsert · 태그 보존 · 오늘 수면 반영), ⑧ 웹 환경(no Capacitor)에서 `isNative/isSupported` false · 플러그인 호출 0 · 예외 0, ⑨ 권한 일부 허용 · 전부 거부 · 정책 문구 · 정적 배선. Playwright 390×844 웹 스모크: 콘솔 에러 0 · 워치 안내 카드 · 기존 카메라 데모 · 토스트 · 기준선 UI.
   - **v1.2.1**: `tests/ci_check.mjs` **32/32** — 선두 `r <= 1` 워밍업 6프레임 트림(`trimmedHead 6`·200 ms, 데모 안정 유지) · 정상 신호는 트림 0 · 안전 한도(전부 `r=0` → 90프레임·`too_dark`) · 완료 측정 최종 품질(게이트 통과·비안정: 실시간 `measuring` → 완료 `fair`/`양호`) · 앱 배선(`final: true`·로그 메타 `trimmedHead`·버전 1.2.1) · 토스트 `z-index 1000`·하단 안전 여백 · `pulsenote-v6` 캐시 · BIDMC 자동 벤치마크 10개 시나리오 전 지표 동일(무회귀)
   - **v1.2**: `tests/ci_check.mjs` **26/26**(60초 모드 코어 호환 — 데모 60초 67 BPM · 52 ms · 안정 · perf 0.0102 · 유효 간격 65, 저관류 60초도 unstable 차단, 측정 가이드 3줄 · 원탭 재시도 · 30/60초 토글 · `{t, r}` 로그 로컬 JSON · `<details>` 온보딩 · `pulsenote-v5` 캐시) · Playwright 390×844(콘솔 에러 0, 데모 30초/60초 토글 완주, 실패 로그 저장 버튼 노출, 온보딩 펼침, 가로 오버플로 0)
   - **v1.1.1**: 프로덕션 파일 의료 오인 표현 0건 · 식약처 지침서 공식 명칭(`지침서-0091-03`, 2026-02-12 개정) 교정 · 서비스 워커 캐시 `pulsenote-v4` · 측정 중(`#m-live-perf`)·결과(`#result-perf`) `신호 세기(perf) 0.0106 · 기준 ≥ 0.005` 1줄 표시(`toFixed(4)`)
@@ -236,7 +254,7 @@ python3 tests/verify.py          # 필요: Python playwright + Chromium (pip ins
 - 손가락 위치 구분은 어림 규칙(어두움·포화·주기성·AC/DC)이라 주변광·누르는 힘·손 움직임에 민감합니다. 같은 자세·같은 시간대 반복 측정으로 추세를 보는 용도로만 설계했습니다.
 - 30Hz 카메라 프레임 기반 피크 시각 추정은 프레임 간격(≈33ms) 한계가 있어 RMSSD는 **간이 추정치**입니다(워치/링의 연속 측정보다 데이터가 얇음).
 - 아침 알림은 시간 저장만 되고 실제 알림 발송은 없습니다(브라우저 프로토타입 한계).
-- 워치 연동(Health Connect / HealthKit)은 설정 화면의 준비 카드뿐이며 실제 연동 코드는 2단계 과제입니다.
+- 워치 연동(Health Connect)은 v1.3.0 Android 앱 껍데기(`android-shell/`)에서 구현했고, **실기기(갤럭시워치4 + 삼성헬스 → Health Connect → APK 설치) 동기화는 아직 미검증**입니다. Apple HealthKit은 3단계 예정입니다.
 - 계정·다기기 동기화·가족 공유는 없습니다(로컬 전용). 브라우저 저장소를 지우면 기록도 사라지므로 JSON 내보내기로 백업하세요.
 - 오프라인 캐시는 최초 1회 온라인 방문 후 서비스 워커가 활성화된 상태에서 동작합니다.
 
