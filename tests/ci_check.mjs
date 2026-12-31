@@ -15,7 +15,11 @@
  * 3) v1.2 소비자 UX · 60초 모드 · {t, r} 로그 내보내기 · 14일 기준선 온보딩
  *    - 60초 데모 파형도 기존 품질 게이트와 호환(안정 · 저관류 차단)
  *    - 측정 가이드 3줄 · 원탭 재시도 · 30/60초 토글 · 측정 로그 저장(로컬 JSON) · <details> 온보딩
- *    - 비의료 표현 유지(「간이 RMSSD 추정」 + 상대 기준선 %) · sw.js 캐시 pulsenote-v5
+ *    - 비의료 표현 유지(「간이 RMSSD 추정」 + 상대 기준선 %) · sw.js 캐시 pulsenote-v6
+ * 4) v1.2.1 실기기 실측 버그 수정
+ *    - 선두 r<=1 워밍업 프레임 트림(trimmedHead · 안전 한도 90프레임/20샘플 보존)
+ *    - 완료 측정 최종 품질: 게이트 통과·비안정 → 실시간 measuring · 완료(final) fair(양호)
+ *    - 앱 배선(final:true · 로그 메타 trimmedHead · 1.2.1 버전) · 토스트 z-index 최상단·안전 여백
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -131,6 +135,82 @@ check(
   bug.beats === 13 && bug.validIntervals === 7 && bug.ok === false &&
     bug.quality === "unstable" && /재측정/.test(bug.qualityLabel),
   { beats: bug.beats, validIntervals: bug.validIntervals, bpm: bug.bpm, quality: bug.quality, label: bug.qualityLabel }
+);
+
+/* v1.2.1 실기기 실측 버그 1 — 선두 r<=1 워밍업 프레임 트림 (합성 재현) */
+const head6 = [0, 1, 2, 3, 4, 5].map((i) => ({ t: (i * 1000) / 30, r: 0 }));
+const demoShift = demo.map((p) => ({ t: p.t + 200, r: p.r, g: p.g, b: p.b }));
+const withHead = head6.concat(demoShift);
+const headRes = C.PPG.analyze(withHead, { windowMs: 30000, endT: 30000, final: true });
+check(
+  "v1.2.1 선두 r<=1 워밍업 6프레임 트림: trimmedHead 6 · trimmedHeadMs 200 · 데모 결과(안정) 유지",
+  headRes.trimmedHead === 6 && headRes.trimmedHeadMs === 200 && headRes.ok === true &&
+    headRes.quality === "stable" && headRes.bpm >= 60 && headRes.bpm <= 74 &&
+    headRes.rmssd >= 20 && headRes.rmssd <= 90,
+  { trimmedHead: headRes.trimmedHead, trimmedHeadMs: headRes.trimmedHeadMs, bpm: headRes.bpm, rmssd: headRes.rmssd, quality: headRes.quality }
+);
+const noHeadRes = C.PPG.analyze(demo, { windowMs: 30000, endT: 30000, final: true });
+check(
+  "v1.2.1 선두가 정상 신호면 트림 0(무변화): demo trimmedHead 0 · stable",
+  noHeadRes.trimmedHead === 0 && noHeadRes.trimmedHeadMs === 0 && noHeadRes.quality === "stable",
+  { trimmedHead: noHeadRes.trimmedHead, quality: noHeadRes.quality }
+);
+const allDark = new Array(900).fill(0).map((_, i) => ({ t: (i * 1000) / 30, r: 0 }));
+const darkRes = C.PPG.analyze(allDark, { windowMs: 30000, endT: 30000, final: true });
+check(
+  "v1.2.1 트림 안전 한도: 전부 r=0인 900샘플 → 최대 90프레임만 트림 · ok=false(too_dark)",
+  darkRes.trimmedHead === 90 && darkRes.trimmedHeadMs === 3000 && darkRes.ok === false &&
+    darkRes.reason === "too_dark" && darkRes.quality === "check",
+  { trimmedHead: darkRes.trimmedHead, trimmedHeadMs: darkRes.trimmedHeadMs, ok: darkRes.ok, reason: darkRes.reason, quality: darkRes.quality }
+);
+
+/* v1.2.1 실기기 실측 버그 2 — 완료 측정 최종 품질(측정 중 → 양호). 간헐적 긴 RR 2개로 게이트 통과·cvAll 상승 재현 */
+const irrBeats = [0.5];
+let irrK = 0;
+const rngIrr = mulberry32(20261231);
+while (irrBeats[irrBeats.length - 1] < 29.5) {
+  let rr = 0.70 + (rngIrr() - 0.5) * 0.03;
+  if (irrK === 8 || irrK === 21) rr = 1.30;
+  irrBeats.push(irrBeats[irrBeats.length - 1] + rr);
+  irrK++;
+}
+const irrN = 901, irrDc = 170, irrRaw = new Float64Array(irrN);
+for (let i = 0; i < irrN; i++) {
+  const tt = i / 30;
+  let s = 0;
+  for (let k = irrBeats.length - 1; k >= 0; k--) {
+    const tau = tt - irrBeats[k];
+    if (tau > 1.0) break;
+    if (tau < -0.05) continue;
+    if (tau >= 0) {
+      const a = (tau - 0.16) / 0.085, b = (tau - 0.40) / 0.10;
+      s += Math.exp(-a * a) + 0.32 * Math.exp(-b * b);
+    }
+  }
+  irrRaw[i] = s;
+}
+let irrM = 0;
+for (let i = 0; i < irrN; i++) irrM += irrRaw[i];
+irrM /= irrN;
+let irrSs = 0;
+for (let i = 0; i < irrN; i++) { const x = irrRaw[i] - irrM; irrSs += x * x; }
+const irrScale = (0.03 * irrDc) / Math.sqrt(irrSs / irrN);
+const irrSamples = new Array(irrN);
+for (let i = 0; i < irrN; i++) {
+  const tt = i / 30;
+  const drift = 0.8 * Math.sin(2 * Math.PI * 0.05 * tt + 0.4);
+  const v = irrDc + (irrRaw[i] - irrM) * irrScale + drift + (rngIrr() + rngIrr() + rngIrr() - 1.5) * 0.5;
+  irrSamples[i] = { t: (i * 1000) / 30, r: Math.max(0, Math.min(255, v)) };
+}
+const irrLive = C.PPG.analyze(irrSamples, { windowMs: 30000, endT: 30000 });
+const irrFinal = C.PPG.analyze(irrSamples, { windowMs: 30000, endT: 30000, final: true });
+check(
+  "v1.2.1 완료 측정 최종 품질: 게이트 통과·비안정 → 실시간 measuring · 완료(final) fair(양호) · ok 유지",
+  irrLive.ok === true && irrLive.quality === "measuring" && irrLive.qualityLabel === "측정 중" &&
+    irrFinal.ok === true && irrFinal.quality === "fair" && irrFinal.qualityLabel === "양호" &&
+    irrFinal.quality !== "measuring" && irrFinal.bpm === irrLive.bpm && irrFinal.validIntervals >= 15,
+  { live: { ok: irrLive.ok, q: irrLive.quality, label: irrLive.qualityLabel, bpm: irrLive.bpm },
+    final: { ok: irrFinal.ok, q: irrFinal.quality, label: irrFinal.qualityLabel, bpm: irrFinal.bpm, valid: irrFinal.validIntervals } }
 );
 
 /* v1.1 개인 기준선 정규화 — 14일 · 변화율(%) · 기기 변경 재보정 · SDNN 분리 */
@@ -340,9 +420,24 @@ check(
   null
 );
 check(
-  "sw.js 캐시 버전 pulsenote-v5 · 구버전 v4 없음",
-  swSrc.includes("const CACHE = 'pulsenote-v5'") && !swSrc.includes("pulsenote-v4"),
+  "sw.js 캐시 버전 pulsenote-v6 · 구버전 v5 없음",
+  swSrc.includes("const CACHE = 'pulsenote-v6'") && !swSrc.includes("pulsenote-v5"),
   null
+);
+check(
+  "v1.2.1 앱 배선: 완료 분석 final:true · 로그 메타 trimmedHead/trimmedHeadMs · appVersion/version 1.2.1",
+  appSrc.includes("{ windowMs: totalMs, endT: totalMs, final: true }") &&
+    appSrc.includes("trimmedHead:") && appSrc.includes("trimmedHeadMs:") &&
+    appSrc.includes("appVersion: '1.2.1'") && appSrc.includes("version: '1.2.1'") &&
+    appSrc.includes("PulseNote v1.2.1"),
+  null
+);
+const toastBlock = (cssSrc.match(/\.toast\s*\{[^}]*\}/) || [""])[0];
+check(
+  "v1.2.1 토스트 z-index 최상단(1000) · 하단 탭바 위 안전 여백(84px + safe-area)",
+  /z-index:\s*1000\b/.test(toastBlock) &&
+    /bottom:\s*calc\(84px \+ env\(safe-area-inset-bottom, 0px\)\)/.test(toastBlock),
+  toastBlock.slice(0, 240)
 );
 
 const secretRe = /(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
