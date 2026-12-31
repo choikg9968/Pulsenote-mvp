@@ -38,7 +38,9 @@ jobs:
           java-version: "21"
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          echo "Android SDK ready: ${ANDROID_HOME}"
 
       - name: Install shell deps
         working-directory: android-shell
