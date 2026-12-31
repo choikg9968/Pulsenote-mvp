@@ -8,5 +8,11 @@
   "android": {
     "allowMixedContent": false
   },
-  "plugins": {}
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "native",
+      "style": "DARK",
+      "initialViewportFitValueHint": "cover"
+    }
+  }
 }

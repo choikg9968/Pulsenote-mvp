@@ -426,17 +426,17 @@ check(
   null
 );
 check(
-  "sw.js 캐시 버전 pulsenote-v7 · 구버전 v6 없음 · health-sync.js·privacypolicy.html 캐시 목록 포함",
-  swSrc.includes("const CACHE = 'pulsenote-v7'") && !swSrc.includes("pulsenote-v6") &&
+  "sw.js 캐시 버전 pulsenote-v8 · 구버전 v7 없음 · health-sync.js·privacypolicy.html 캐시 목록 포함",
+  swSrc.includes("const CACHE = 'pulsenote-v8'") && !swSrc.includes("pulsenote-v7") &&
     swSrc.includes("'./js/health-sync.js'") && swSrc.includes("'./privacypolicy.html'"),
   null
 );
 check(
-  "v1.3.0 앱 배선: 완료 분석 final:true · 로그 메타 trimmedHead/trimmedHeadMs · appVersion/version 1.3.0 · about v1.3.0",
+  "v1.3.1 앱 배선: 완료 분석 final:true · 로그 메타 trimmedHead/trimmedHeadMs · appVersion/version 1.3.1 · about v1.3.1",
   appSrc.includes("{ windowMs: totalMs, endT: totalMs, final: true }") &&
     appSrc.includes("trimmedHead:") && appSrc.includes("trimmedHeadMs:") &&
-    appSrc.includes("appVersion: '1.3.0'") && appSrc.includes("version: '1.3.0'") &&
-    appSrc.includes("PulseNote v1.3.0"),
+    appSrc.includes("appVersion: '1.3.1'") && appSrc.includes("version: '1.3.1'") &&
+    appSrc.includes("PulseNote v1.3.1"),
   null
 );
 const toastBlock = (cssSrc.match(/\.toast\s*\{[^}]*\}/) || [""])[0];
@@ -844,6 +844,115 @@ check(
   appSrc.includes("Store.todayRecordFor(S, src)") && appSrc.includes("hrvMetricLabel") &&
     appSrc.includes("HR 파생") && appSrc.includes("watchSourceLabel") && appSrc.includes("chip-watch") &&
     srcMap["js/store.js"].includes("todayRecordFor"),
+  null
+);
+
+/* ======================================================================
+ * 7. v1.3.1 — 실기기 피드백: 상단 상태바 safe-area · 항목별 수신 건수 · 테스트 요약 복사
+ * ==================================================================== */
+const cfgSrc = read("android-shell/capacitor.config.json");
+const topbarBlock = (cssSrc.match(/\.topbar\s*\{[^}]*\}/) || [""])[0];
+const tabbarBlock = (cssSrc.match(/\.tabbar\s*\{[^}]*\}/) || [""])[0];
+const appBlock = (cssSrc.match(/\.app\s*\{[^}]*\}/) || [""])[0];
+check(
+  "v1.3.1 상단 상태바 safe-area: .topbar padding-top calc(14px + env(safe-area-inset-top, 0px)) · 웹 390px 기본값 14px 18px 8px 유지",
+  /padding-top:\s*calc\(14px \+ env\(safe-area-inset-top, 0px\)\)/.test(topbarBlock) &&
+    /padding:\s*14px 18px 8px/.test(topbarBlock),
+  topbarBlock.slice(0, 320)
+);
+check(
+  "v1.3.1 하단 safe-area: .tabbar 하단 calc(10px + env(safe-area-inset-bottom, 0px)) · .app 하단 calc(70px + env(safe-area-inset-bottom, 0px))",
+  /padding:\s*6px 12px calc\(10px \+ env\(safe-area-inset-bottom, 0px\)\)/.test(tabbarBlock) &&
+    /padding-bottom:\s*calc\(70px \+ env\(safe-area-inset-bottom, 0px\)\)/.test(appBlock),
+  { tabbar: tabbarBlock.slice(0, 200), app: appBlock.slice(0, 240) }
+);
+check(
+  "v1.3.1 android-shell SystemBars 설정: insetsHandling native · style DARK(어두운 배경에 흰 상태바 아이콘) · initialViewportFitValueHint cover",
+  (() => {
+    try {
+      const c = JSON.parse(cfgSrc);
+      const sb = c.plugins && c.plugins.SystemBars;
+      return !!sb && sb.insetsHandling === "native" && sb.style === "DARK" && sb.initialViewportFitValueHint === "cover";
+    } catch (e) { return false; }
+  })(),
+  cfgSrc.slice(0, 240)
+);
+check(
+  "v1.3.1 버전 범프: core-engine 1.3.1 · health-sync APP_VERSION 1.3.1 · sw 캐시 pulsenote-v8",
+  C.version === "1.3.1" && healthSrc2.includes("const APP_VERSION = '1.3.1'") &&
+    swSrc.includes("const CACHE = 'pulsenote-v8'") && !swSrc.includes("pulsenote-v7"),
+  { core: C.version }
+);
+check(
+  "v1.3.1 health-sync rawCounts: 5종 키(heartRate·restingHr·hrv·sleep·steps) · 원시 배열 길이 그대로",
+  typeof HS.rawCounts === "function" &&
+    JSON.stringify(HS.rawCounts(hsRaw)) === JSON.stringify({
+      heartRate: hsRaw.heartRate.length, restingHr: 0, hrv: 0, sleep: hsRaw.sleep.length, steps: hsRaw.steps.length
+    }),
+  typeof HS.rawCounts === "function" ? HS.rawCounts(hsRaw) : null
+);
+check(
+  "v1.3.1 동기화 후 settings.watchSync.lastCounts 저장 · summary.counts 동일값",
+  !!st1.settings.watchSync.lastCounts && JSON.stringify(st1.settings.watchSync.lastCounts) === JSON.stringify(res2.counts) &&
+    st1.settings.watchSync.lastCounts.heartRate === hsRaw.heartRate.length &&
+    st1.settings.watchSync.lastCounts.sleep === hsRaw.sleep.length &&
+    st1.settings.watchSync.lastCounts.steps === hsRaw.steps.length &&
+    st1.settings.watchSync.lastCounts.restingHr === 0 && st1.settings.watchSync.lastCounts.hrv === 0,
+  { lastCounts: st1.settings.watchSync.lastCounts, summary: res2.counts }
+);
+check(
+  "v1.3.1 전부 0건 동기화: ok true · received 0 · lastCounts 다섯 항목 모두 0 · summary.counts 0",
+  await (async () => {
+    const emptyMock = Object.assign({}, hsMock, { readSamples: async () => ({ samples: [] }) });
+    const prevGrant = hsGrant;
+    sandbox.Capacitor = { isNativePlatform: () => true, Plugins: { Health: emptyMock } };
+    hsGrant = { readAuthorized: HS.READ_TYPES.slice(), readDenied: [], writeAuthorized: [], writeDenied: [] };
+    const st0 = mkState();
+    const r = await HS.sync(st0, { today: SAM_TODAY, now: "2026-12-31T08:00:00+09:00", utcOffsetMinutes: 540 });
+    sandbox.Capacitor = { isNativePlatform: () => true, Plugins: { Health: hsMock } };
+    hsGrant = prevGrant;
+    const c = st0.settings.watchSync && st0.settings.watchSync.lastCounts;
+    return r.ok === true && r.received === 0 && !!c && c.heartRate === 0 && c.restingHr === 0 && c.hrv === 0 &&
+      c.sleep === 0 && c.steps === 0 && !!r.counts && r.counts.heartRate === 0;
+  })(),
+  null
+);
+check(
+  "v1.3.1 설정 카드 항목별 수신 건수(app.js): #watch-counts · countsText(심박·수면·걸음·안정심박·HRV 순서) · lastCounts",
+  appSrc.includes('id="watch-counts"') && appSrc.includes("function countsText") && appSrc.includes("lastCounts") &&
+    appSrc.includes("'심박 ' + (c.heartRate || 0) + ' · 수면 ' + (c.sleep || 0) + ' · 걸음 ' + (c.steps || 0)") &&
+    appSrc.includes("' · 안정심박 ' + (c.restingHr || 0) + ' · HRV ' + (c.hrv || 0)"),
+  null
+);
+check(
+  "v1.3.1 전부 0건 안내 1줄: 'Health Connect에 아직 삼성 헬스 기록이 없어요. 워치 착용 후 삼성 헬스 새로고침 → 다시 동기화해 주세요.'",
+  appSrc.includes('id="watch-empty-note"') &&
+    appSrc.includes("Health Connect에 아직 삼성 헬스 기록이 없어요. 워치 착용 후 삼성 헬스 새로고침 → 다시 동기화해 주세요.") &&
+    appSrc.includes("countsTotal(lc) === 0"),
+  null
+);
+const reportFn = (appSrc.match(/function buildTestReport\(\)[\s\S]*?\n  \}\n/) || [""])[0];
+check(
+  "v1.3.1 테스트 요약 복사 버튼: copy-test-report · buildTestReport(버전·플랫폼·기준 기기·watchSync·건수·HR 파생·HRV·기록 일수·에러 코드) · 클립보드 실패 시 #report-fallback",
+  appSrc.includes('data-action="copy-test-report"') && appSrc.includes("function buildTestReport") &&
+    appSrc.includes("function copyTestReport") && appSrc.includes('id="btn-test-report"') &&
+    appSrc.includes("id=\"report-fallback\"") && appSrc.includes("navigator.clipboard.writeText") &&
+    appSrc.includes("execCommand('copy')") &&
+    reportFn.includes("'플랫폼: '") && reportFn.includes("'기준 기기: '") && reportFn.includes("'워치 연동: '") &&
+    reportFn.includes("'항목별 수신: '") && reportFn.includes("'HR 파생 일수: '") && reportFn.includes("'HRV: '") &&
+    reportFn.includes("'총 기록 일수: '") && reportFn.includes("'에러 코드: '"),
+  reportFn.slice(0, 400)
+);
+check(
+  "v1.3.1 테스트 요약에 개인 식별자·원시 날짜·건강 수치 미포함 (ws.at·ISO 날짜·bpm·sleepMinutes·rmssd 없음) · 서버 전송 0",
+  reportFn.length > 200 && !/ws\.at|toISOString|\d{4}-\d{2}-\d{2}/.test(reportFn) &&
+    !/\.bpm|sleepMinutes|rmssd\s*=|bpm:/.test(reportFn) &&
+    !/fetch\s*\(|XMLHttpRequest|sendBeacon/.test(reportFn),
+  reportFn.slice(0, 400)
+);
+check(
+  "v1.3.1 스타일: .watch-counts · .watch-empty · .report-fallback · .report-text (css/styles.css)",
+  [".watch-counts", ".watch-empty", ".report-fallback", ".report-text"].every((c) => cssSrc.includes(c)),
   null
 );
 
