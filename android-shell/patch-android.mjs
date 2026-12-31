@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /*
  * `npx cap add android` 후 생성된 android/app/src/main/AndroidManifest.xml을 최소 권한으로 패치한다.
- *   · 읽기 6개(READ_HEART_RATE · READ_RESTING_HEART_RATE · READ_HEART_RATE_VARIABILITY · READ_SLEEP · READ_STEPS · READ_BLOOD_PRESSURE)만 남김
+ *   · health 읽기 6개(READ_HEART_RATE · READ_RESTING_HEART_RATE · READ_HEART_RATE_VARIABILITY · READ_SLEEP · READ_STEPS · READ_BLOOD_PRESSURE)만 남김
  *   · @capgo/capacitor-health 플러그인 매니페스트가 병합하는 나머지 health 권한(WRITE_* 포함)은 tools:node="remove"로 제거
- *   · <queries><package android:name="com.google.android.apps.zhealth"...> 등 플러그인 선언은 그대로 둠
- * idempotent — 여러 번 실행해도 동일 결과.
+ *   · v1.3.3: 카메라 손가락 PPG(getUserMedia + 플래시/torch)용 android.permission.CAMERA + <uses-feature> camera · camera.flash(required=false) 보장
+ *   · <queries><package android:name="com.google.android.apps.healthdata"...> 등 플러그인 선언은 그대로 둠
+ * idempotent — 여러 번 실행해도 동일 결과(중복 선언 없음).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,6 +23,11 @@ const KEEP_READ = [
   'android.permission.health.READ_SLEEP',
   'android.permission.health.READ_STEPS',
   'android.permission.health.READ_BLOOD_PRESSURE'
+];
+const CAMERA_PERMISSION = 'android.permission.CAMERA';
+const CAMERA_FEATURES = [
+  'android.hardware.camera',
+  'android.hardware.camera.flash'
 ];
 
 function main() {
@@ -67,8 +73,28 @@ function main() {
     const block = '\n    <!-- PulseNote 최소 권한 (읽기 6개만 · 쓰기/미사용 health 권한 제거) — patch-android.mjs -->\n' + addLines.join('\n') + '\n';
     xml = xml.replace(/<\/manifest>\s*$/, block + '</manifest>\n');
   }
+
+  /* v1.3.3: 카메라 손가락 PPG(getUserMedia + 플래시/torch) — CAMERA 권한과 카메라/플래시 기능(required=false)을 보장한다.
+     이미 있으면 다시 쓰지 않고(중복 선언 금지), 예전 실행이 남긴 tools:node="remove" CAMERA 줄은 지우고 활성 선언으로 승격한다. */
+  const staleCam = new RegExp('\\n?[ \\t]*<uses-permission[^>]*android:name="' + CAMERA_PERMISSION.replace(/\./g, '\\.') + '"[^>]*tools:node="remove"[^>]*/>');
+  xml = xml.replace(staleCam, '');
+  const camLines = [];
+  if (!new RegExp('android:name="' + CAMERA_PERMISSION.replace(/\./g, '\\.') + '"(?![^>]*tools:node="remove")').test(xml)) {
+    camLines.push('    <uses-permission android:name="' + CAMERA_PERMISSION + '" />');
+  }
+  for (const f of CAMERA_FEATURES) {
+    if (!new RegExp('<uses-feature[^>]*android:name="' + f.replace(/\./g, '\\.') + '"').test(xml)) {
+      camLines.push('    <uses-feature android:name="' + f + '" android:required="false" />');
+    }
+  }
+  if (camLines.length) {
+    xml = xml.replace(/\n?[ \t]*<!-- PulseNote 카메라 PPG[^\n]*patch-android\.mjs -->/g, '');
+    const block = '\n    <!-- PulseNote 카메라 PPG(getUserMedia · 플래시) — CAMERA 권한 · 카메라/플래시 기능(required=false) · patch-android.mjs -->\n' + camLines.join('\n') + '\n';
+    xml = xml.replace(/<\/manifest>\s*$/, block + '</manifest>\n');
+  }
+
   fs.writeFileSync(APP_MANIFEST, xml);
-  console.log('[patch-android] 읽기 유지 ' + KEEP_READ.length + '개 · 제거 ' + removeList.length + '개');
+  console.log('[patch-android] 읽기 유지 ' + KEEP_READ.length + '개 · 제거 ' + removeList.length + '개 · 카메라 ' + CAMERA_PERMISSION + ' + uses-feature ' + CAMERA_FEATURES.length + '종');
   console.log('[patch-android] ' + APP_MANIFEST);
 }
 

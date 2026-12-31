@@ -17,6 +17,11 @@
     <!-- 2단계(백그라운드 워커)에서만 추가: READ_HEALTH_DATA_IN_BACKGROUND -->
     <!-- 요청 안 함: READ_HEALTH_DATA_HISTORY(기본 조회 창 30일 > 14일 기준선), WRITE_* 전부 -->
 
+    <!-- v1.3.3: 카메라 손가락 PPG 측정(getUserMedia + 플래시/torch) — 카메라 없는 기기에서도 설치되도록 required=false -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
+
     <uses-permission android:name="android.permission.health.WRITE_HEART_RATE" tools:node="remove" />
     <uses-permission android:name="android.permission.health.WRITE_STEPS" tools:node="remove" />
     <!-- 나머지 플러그인 기본 health 권한도 patch-android.mjs가 자동으로 tools:node="remove"로 정리한다 -->

@@ -1,4 +1,4 @@
-# PulseNote Android 셸 (Capacitor 9 + Health Connect) — v1.3.2
+# PulseNote Android 셸 (Capacitor 9 + Health Connect) — v1.3.3
 
 루트의 정적 웹(PWA) 자산을 **그대로** `www/`로 복사해 Capacitor 9 Android 앱으로 감싸는 격리 폴더입니다.
 루트 정적 웹(`index.html`, `js/`, `css/`, `sw.js`, `manifest.webmanifest`)은 GitHub Pages 라이브 PWA로 그대로 남아 있고, 이 폴더가 있는 동안에도 웹 화면은 100% 동일하게 동작합니다(웹에서는 `window.Capacitor`가 없어 워치 연동 버튼이 동작하지 않고 "Android 앱에서 사용 가능" 안내만 보입니다).
@@ -83,6 +83,7 @@ cd android && ./gradlew assembleDebug
 그래서 이 앱은:
 
 - 최소 권한에 **`READ_HEART_RATE`** 를 반드시 포함합니다 — 읽기 권한 6개: `READ_HEART_RATE` · `READ_RESTING_HEART_RATE` · `READ_HEART_RATE_VARIABILITY` · `READ_SLEEP` · `READ_STEPS` · `READ_BLOOD_PRESSURE`(v1.3.2) (쓰기 0).
+- **v1.3.3(홈 UX·오타 수정)**: 심박(안정시 심박) 없이 걸음·수면·혈압만 수신된 날에도 홈 워치 카드에 받은 항목을 표시(`걸음 14 · 심박 대기 중`), 권한 허용·동기화 이력이 있으면 버튼 라벨 `지금 동기화` + 탭 시 항목별 수신 건수 토스트(`동기화 완료 · 심박 N · 수면 N · 걸음 N · 혈압 N`). 카메라 손가락 PPG(`getUserMedia` + 플래시/torch)가 APK에서 열리도록 `android.permission.CAMERA` + `<uses-feature>` camera · camera.flash(`required="false"`)를 `patch-android.mjs`가 보장합니다(중복 선언 없이 idempotent, 헬스 읽기 6 · 쓰기 0 유지). `patch-android.mjs` 주석의 패키지명 오타를 실제 Health Connect 패키지 `com.google.android.apps.healthdata`로 고쳤습니다.
 - **혈압(v1.3.2)**: `@capgo/capacitor-health` 9.0.1의 `bloodPressure` 타입(샘플 `systolic`/`diastolic` mmHg)을 읽어 하루 단위 `bp:{systolic,diastolic,count}`(같은 날 여러 번이면 각각 중앙값)로만 저장합니다. 점수·기준선에는 넣지 않고 홈 참고 표시(`혈압 120/80 mmHg (참고)`)에만 씁니다.
 - 안정시 심박 기록이 없으면 **심박(HR) 시계열에서 안정시 심박을 직접 계산(파생, `restingHrSource: 'derived'`)** 합니다: 수면 시간대(수면 세션 구간) HR 샘플이 5개 이상이면 그중 하위 15%의 중앙값(`sleep_low_median`), 아니면 그날 전체 HR의 하위 15% 중앙값(`day_low_median`). 기록이 있으면 그 값을 우선 씁니다(`restingHrSource: 'recorded'`).
 - **HRV가 비어 있는 것은 정상 케이스**로 처리합니다(`rmssd: null`, `rmssdOk: false`). HRV 없이도 휴식심박(파생 포함) · 수면 · 걸음만으로 14일 개인 기준선과 변화율이 정상 동작하며, 콘솔 에러·크래시가 없습니다.
