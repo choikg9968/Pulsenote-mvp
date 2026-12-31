@@ -12,6 +12,10 @@
  *    - '임상'/clinical 오인 표현 0건
  *    - 식약처 지침서 공식 명칭(지침서-0091-03, 2026-02-12 개정) · 구 명칭 잔존 0건
  *    - 신호 세기(perf) 표시 배선 · 민감정보 패턴 0건
+ * 3) v1.2 소비자 UX · 60초 모드 · {t, r} 로그 내보내기 · 14일 기준선 온보딩
+ *    - 60초 데모 파형도 기존 품질 게이트와 호환(안정 · 저관류 차단)
+ *    - 측정 가이드 3줄 · 원탭 재시도 · 30/60초 토글 · 측정 로그 저장(로컬 JSON) · <details> 온보딩
+ *    - 비의료 표현 유지(「간이 RMSSD 추정」 + 상대 기준선 %) · sw.js 캐시 pulsenote-v5
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -257,6 +261,87 @@ check(
   srcMap["js/app.js"].includes("신호 세기(perf)") && srcMap["js/app.js"].includes("toFixed(4)") &&
     srcMap["js/app.js"].includes("기준 ≥ 0.005") && srcMap["js/app.js"].includes("result-perf") &&
     srcMap["index.html"].includes("m-live-perf"),
+  null
+);
+
+/* ---------- v1.2 — 60초 모드(코어 품질 게이트 호환) · 측정 가이드 · 재시도 · {t, r} 로그 · 14일 온보딩 ---------- */
+const demo60 = C.PPG.generateDemo({ seconds: 60, seed: 20261230 });
+const res60 = C.PPG.analyze(demo60, { windowMs: 60000, endT: 60000 });
+check(
+  "v1.2 60초 모드(코어 호환): 데모 60초 → BPM 60~74 · RMSSD 20~90 · 안정 · perf ≥ 0.005 · 유효 간격 30+",
+  demo60.length >= 1800 && res60.ok === true && res60.bpm >= 60 && res60.bpm <= 74 &&
+    res60.rmssd >= 20 && res60.rmssd <= 90 && res60.quality === "stable" &&
+    typeof res60.perf === "number" && res60.perf >= 0.005 && res60.validIntervals >= 30,
+  { n: demo60.length, bpm: res60.bpm, rmssd: res60.rmssd, quality: res60.quality, perf: res60.perf, valid: res60.validIntervals }
+);
+const demo60Mean = demo60.reduce((s, p) => s + p.r, 0) / demo60.length;
+const low60 = demo60.map((p) => ({ t: p.t, r: demo60Mean + (p.r - demo60Mean) * 0.05 }));
+const low60Res = C.PPG.analyze(low60, { windowMs: 60000, endT: 60000 });
+check(
+  "v1.2 60초 모드 품질 게이트: 저관류(perf < 0.005) → unstable 차단",
+  typeof low60Res.perf === "number" && low60Res.perf < 0.005 && low60Res.ok === false && low60Res.quality === "unstable",
+  { perf: low60Res.perf, ok: low60Res.ok, quality: low60Res.quality }
+);
+
+const idxSrc = srcMap["index.html"];
+const appSrc = srcMap["js/app.js"];
+const cssSrc = read("css/styles.css");
+const swSrc = srcMap["sw.js"];
+check(
+  "v1.2 측정 가이드 3줄: 위치·압력·움직임(렌즈+플래시 덮는 법) — index.html #measure-guide",
+  idxSrc.includes('id="measure-guide"') && idxSrc.includes('data-guide="position"') &&
+    idxSrc.includes('data-guide="pressure"') && idxSrc.includes('data-guide="motion"') &&
+    idxSrc.includes("렌즈와 플래시를 함께") && idxSrc.includes("살짝") && idxSrc.includes("움직이지 말고"),
+  null
+);
+check(
+  "v1.2 실패 재시도 UX: 원탭 「다시 측정하기」 + 이유별 팁(신호 약함·움직임·저조도)",
+  appSrc.includes('data-action="retry-capture"') && appSrc.includes("다시 측정하기") &&
+    appSrc.includes("function failureInfo") && appSrc.includes("function retryCapture") &&
+    appSrc.includes("unstable") && appSrc.includes("too_dark") && appSrc.includes("weak_signal") &&
+    appSrc.includes("팔을 무릎이나 책상에 고정") && appSrc.includes("따뜻하게"),
+  null
+);
+check(
+  "v1.2 측정 모드 토글: 30초 (기본) / 60초 (HRV 권장) — index.html + app.js(타이머·진행바·수집 60초)",
+  idxSrc.includes('data-action="measure-seconds"') && idxSrc.includes('data-seconds="30"') &&
+    idxSrc.includes('data-seconds="60"') && idxSrc.includes("30초 (기본)") && idxSrc.includes("60초 (HRV 권장)") &&
+    appSrc.includes("function measureSeconds") && appSrc.includes("function setMeasureSeconds") &&
+    appSrc.includes("M.seconds") && appSrc.includes("windowMs: totalMs") &&
+    appSrc.includes("generateDemo({ seconds: M.seconds"),
+  null
+);
+check(
+  "v1.2 {t, r} 디버그 로그 내보내기: 「측정 로그 저장」 + 로컬 JSON(기기명·fps/초·perf·상태·사유) · 서버 전송 0",
+  appSrc.includes("측정 로그 저장") && appSrc.includes('data-action="save-log"') &&
+    appSrc.includes("measure-raw-log") &&
+    appSrc.includes("{ t: Math.round(p.t * 10) / 10, r: Math.round(p.r * 100) / 100 }") &&
+    appSrc.includes("deviceName:") && appSrc.includes("targetFps: 30") && appSrc.includes("targetSeconds: sec") &&
+    appSrc.includes("perf:") && appSrc.includes("status: ok ? 'ok' : 'failed'") && appSrc.includes("reason: reason") &&
+    !/fetch\s*\(|XMLHttpRequest|sendBeacon/.test(appSrc),
+  null
+);
+check(
+  "v1.2 14일 기준선 온보딩: 홈 접이식 <details id=\"onboarding-14d\"> — 기기별 절대값 대신 내 평균 대비 변화(%)",
+  appSrc.includes('<details class="card onboard-card" id="onboarding-14d">') &&
+    appSrc.includes("왜 14일 기준선이 필요할까요?") && appSrc.includes("기기마다 심박·HRV 절대값이 달라요") &&
+    appSrc.includes("평균 대비 변화(%)") && appSrc.includes("다시 보정"),
+  null
+);
+check(
+  "v1.2 비의료 표현 유지: 「간이 RMSSD 추정」 + 상대 기준선 % 표현",
+  appSrc.includes("간이 RMSSD 추정") && appSrc.includes("평소 대비") && appSrc.includes("signedPct") &&
+    idxSrc.includes("간이 RMSSD 추정"),
+  null
+);
+check(
+  "v1.2 스타일: 측정 가이드·모드 토글·재시도·로그·온보딩 클래스 (css/styles.css)",
+  [".guide-list", ".mode-card", ".live-guide", ".retry-tips", ".log-row", ".onboard-card"].every((c) => cssSrc.includes(c)),
+  null
+);
+check(
+  "sw.js 캐시 버전 pulsenote-v5 · 구버전 v4 없음",
+  swSrc.includes("const CACHE = 'pulsenote-v5'") && !swSrc.includes("pulsenote-v4"),
   null
 );
 

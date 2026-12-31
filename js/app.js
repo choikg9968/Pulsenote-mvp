@@ -232,6 +232,19 @@
         '<div class="base-sub tiny" id="base-sub">' + esc(bSub) + '</div>' +
       '</section>';
 
+    /* v1.2 14일 기준선 보정 온보딩 — 접이식(details) 2~3줄 설명 */
+    const onboardingHtml =
+      '<details class="card onboard-card" id="onboarding-14d">' +
+        '<summary class="onboard-summary">' +
+          '<span class="eyebrow">왜 14일 기준선이 필요할까요?</span>' +
+          '<span class="onboard-chev" aria-hidden="true">▾</span>' +
+        '</summary>' +
+        '<div class="onboard-body">' +
+          '<p>워치·링·폰은 <b>기기마다 심박·HRV 절대값이 달라요</b>. 그래서 기기별 절대값 대신 <b>같은 기기 최근 14일 내 평균 대비 변화(%)</b>로 오늘을 봐요.</p>' +
+          '<p>같은 기기로 <b>3회 이상</b> 재면 내 기준선이 만들어지고, 기기를 바꾸면 <b>7일</b> 동안 새 기기에 맞춰 자동으로 다시 보정해요.</p>' +
+        '</div>' +
+      '</details>';
+
     el.innerHTML =
       '<div class="home-top">' +
         '<div class="home-date">' + esc(Store.fmtKoDate(today)) + '</div>' +
@@ -261,6 +274,8 @@
       '</section>' +
 
       baselineCard +
+
+      onboardingHtml +
 
       '<section class="card action-card band-' + act.band + '" aria-label="오늘의 1줄 행동">' +
         '<div class="action-head">' +
@@ -367,6 +382,7 @@
     phase: 'idle',       // idle | running | result
     mode: null,          // camera | demo
     speed: 1,
+    seconds: 30,         // v1.2 측정 모드: 30초 간이(기본) / 60초 정밀(HRV 권장)
     samples: [],
     simT: 0,
     realStart: 0,
@@ -379,6 +395,8 @@
     lastAnalyzeReal: 0,
     lastDrawReal: 0,
     result: null,
+    lastLog: null,       // v1.2 최근 측정 원시 {t, r} 로그(로컬 생성 전용)
+    lastAttempt: null,   // v1.2 다시 측정하기용 최근 시도 모드
     demoAll: null,
     demoIdx: 0,
     off: null,
@@ -386,11 +404,51 @@
     busy: false
   };
 
+  /* ---------- v1.2 측정 모드(30초 간이 기본 / 60초 정밀 HRV 권장) ---------- */
+  function measureSeconds() {
+    return S.settings.measureSeconds === 60 ? 60 : 30;
+  }
+
+  function applyMeasureModeUI() {
+    const sec = measureSeconds();
+    $$('#m-idle [data-action="measure-seconds"]').forEach(function (b) {
+      const on = Number(b.dataset.seconds) === sec;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const title = $('#measure-title');
+    const sub = $('#measure-sub');
+    if (title) title.textContent = sec === 60 ? '60초 정밀 체크' : '30초 체크';
+    if (sub) sub.textContent = sec === 60
+      ? '손가락을 후면 카메라·플래시에 60초 대고 있으면 돼요. HRV(간이 RMSSD 추정) 변동을 더 길게 봐요.'
+      : '손가락을 후면 카메라·플래시에 30초만 대고 있으면 돼요.';
+    const note = $('#measure-mode-note');
+    if (note) note.textContent = sec === 60 ? '60초 정밀 · HRV 권장' : '30초 간이 · 기본';
+    const desc = $('#measure-mode-desc');
+    if (desc) desc.textContent = sec === 60
+      ? '60초 (HRV 권장) 모드예요. 심박 간격 변동(간이 RMSSD 추정)을 60초 동안 모아요 — 같은 자세로 매일 재면 변화(%)를 더 안정적으로 봐요.'
+      : '30초 간이 모드예요. 60초 (HRV 권장) 모드는 심박 간격 변동(간이 RMSSD 추정)을 더 길게 모아요.';
+    const norm = $('#demo-speed-norm');
+    const fast = $('#demo-speed-fast');
+    if (norm) norm.textContent = '정상 ' + sec + '초';
+    if (fast) fast.textContent = '빠르게 ' + (sec === 60 ? '6초' : '3초');
+  }
+
+  function setMeasureSeconds(v) {
+    const sec = Number(v) === 60 ? 60 : 30;
+    if (S.settings.measureSeconds === sec) return;
+    S.settings.measureSeconds = sec;
+    persist();
+    applyMeasureModeUI();
+    toast(sec === 60 ? '60초 (HRV 권장) 모드로 바꿨어요' : '30초 (기본) 모드로 바꿨어요');
+  }
+
   function cameraAvailable() {
     return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext !== false);
   }
 
   function renderMeasureIdle() {
+    applyMeasureModeUI();
     updateMeasurePanels();
     const note = $('#camera-support-note');
     const btn = $('#btn-start-camera');
@@ -423,6 +481,7 @@
     const box = $('#m-error');
     box.hidden = true;
     box.textContent = '';
+    box.innerHTML = '';
   }
 
   function setDemoSpeed(v) {
@@ -457,6 +516,8 @@
     M.phase = 'running';
     M.mode = mode;
     M.speed = speed;
+    M.seconds = measureSeconds();
+    M.lastAttempt = { mode: mode, seconds: M.seconds };
     M.samples = [];
     M.simT = 0;
     M.analysis = null;
@@ -485,15 +546,16 @@
     setQuality('check', mode === 'demo' ? '신호 잡는 중' : PPG.QUALITY_LABEL.check);
     $('#m-live-bpm').textContent = '--';
     $('#m-live-hrv').textContent = '--';
-    $('#m-count').textContent = '30';
+    $('#m-count').textContent = String(M.seconds);
     $('#m-progress').style.width = '0%';
+    $('#m-wave-right').textContent = (mode === 'demo' ? '데모 파형 · ' : '실측 맥파 · ') + M.seconds + '초 · 0.7–3.5 Hz';
     $('#m-live-hint').textContent = mode === 'demo' ? '데모 파형을 만드는 중…' : '맥파 신호를 잡는 중…';
     const perfEl = $('#m-live-perf');
     if (perfEl) { perfEl.hidden = true; perfEl.textContent = ''; }
     drawWave(null);
 
     if (mode === 'demo') {
-      M.demoAll = PPG.generateDemo({ seconds: 30, seed: 20261230 });
+      M.demoAll = PPG.generateDemo({ seconds: M.seconds, seed: 20261230 });
       M.timerId = setInterval(demoTick, 50);
     }
   }
@@ -579,24 +641,28 @@
 
   function demoTick() {
     if (M.phase !== 'running' || M.mode !== 'demo') return;
+    const sec = M.seconds || 30;
+    const totalMs = sec * 1000;
     M.simT += 50 * M.speed;
     while (M.demoIdx < M.demoAll.length && M.demoAll[M.demoIdx].t <= M.simT) {
       M.samples.push(M.demoAll[M.demoIdx]);
       M.demoIdx++;
     }
-    const elapsed = Math.min(M.simT, 30000);
-    const remaining = Math.max(0, 30 - elapsed / 1000);
+    const elapsed = Math.min(M.simT, totalMs);
+    const remaining = Math.max(0, sec - elapsed / 1000);
     $('#m-count').textContent = String(Math.ceil(remaining));
-    $('#m-progress').style.width = Math.min(100, elapsed / 300).toFixed(1) + '%';
-    const a = PPG.analyze(M.samples, { windowMs: 14000, endT: elapsed });
+    $('#m-progress').style.width = Math.min(100, elapsed / (totalMs / 100)).toFixed(1) + '%';
+    const a = PPG.analyze(M.samples, { windowMs: Math.min(14000, totalMs), endT: elapsed });
     M.analysis = a;
     applyLiveAnalysis(a);
-    if (M.simT >= 30000) finishCapture();
+    if (M.simT >= totalMs) finishCapture();
   }
 
   function cameraLoop(now) {
     if (M.phase !== 'running' || M.mode !== 'camera') return;
     const video = $('#m-video');
+    const sec = M.seconds || 30;
+    const totalMs = sec * 1000;
     const elapsed = now - M.realStart;
 
     if (now - M.lastDrawReal >= 32 && video.readyState >= 2 && video.videoWidth > 0) {
@@ -621,11 +687,11 @@
       applyLiveAnalysis(a);
     }
 
-    const remaining = Math.max(0, 30 - elapsed / 1000);
+    const remaining = Math.max(0, sec - elapsed / 1000);
     $('#m-count').textContent = String(Math.ceil(remaining));
-    $('#m-progress').style.width = Math.min(100, elapsed / 300).toFixed(1) + '%';
+    $('#m-progress').style.width = Math.min(100, elapsed / (totalMs / 100)).toFixed(1) + '%';
 
-    if (elapsed >= 30000) { finishCapture(); return; }
+    if (elapsed >= totalMs) { finishCapture(); return; }
     M.rafId = requestAnimationFrame(cameraLoop);
   }
 
@@ -701,16 +767,178 @@
     beginRun('demo', UI.demoSpeed);
   }
 
+  /* ---------- v1.2 측정 실패 이유별 팁 · 원시 {t, r} 디버그 로그(로컬 생성 전용, 서버 전송 0) ---------- */
+  function failureInfo(a) {
+    const reason = a && a.reason;
+    const beats = a && typeof a.beats === 'number' ? a.beats : 0;
+    const valid = a && typeof a.validIntervals === 'number' ? a.validIntervals : 0;
+    if (reason === 'unstable' || (a && a.quality === 'unstable')) {
+      return {
+        key: 'unstable',
+        title: '맥박 신호가 불안정해요',
+        detail: '감지 ' + beats + '회 · 유효 간격 ' + valid + '개로는 믿을 수 있는 결과를 낼 수 없어요.',
+        tips: [
+          '팔을 무릎이나 책상에 고정하고 손가락을 움직이지 마세요.',
+          '렌즈를 세게 누르지 말고 살짝만 덮어요.'
+        ]
+      };
+    }
+    if (reason === 'too_dark') {
+      return {
+        key: 'too_dark',
+        title: '화면이 너무 어두워요 · 신호가 약해요',
+        detail: '손가락이 렌즈나 플래시를 다 덮지 못했을 때 나와요.',
+        tips: [
+          '손가락으로 렌즈와 플래시를 빈틈없이 함께 덮어요.',
+          '손이 차가우면 손을 따뜻하게 한 뒤 다시 재 보세요.'
+        ]
+      };
+    }
+    return {
+      key: 'weak_signal',
+      title: '맥박 신호가 약해요',
+      detail: '손가락 위치나 압력 때문에 맥박이 충분히 잡히지 않았어요.',
+      tips: [
+        '손가락 위치를 조금 옮겨 렌즈와 플래시를 함께 덮어요.',
+        '손이 차가우면 따뜻하게 하고, 힘을 빼고 살짝만 대요.'
+      ]
+    };
+  }
+
+  function renderFailurePanel(a) {
+    const sec = M.seconds || measureSeconds();
+    const info = failureInfo(a);
+    const box = $('#m-error');
+    box.innerHTML =
+      '<div class="retry-head"><span class="retry-badge">측정 실패 · ' + esc(sec) + '초</span><b class="retry-title">' + esc(info.title) + '</b></div>' +
+      '<p class="retry-detail">' + esc(info.detail) + '</p>' +
+      '<ul class="retry-tips">' + info.tips.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>' +
+      '<button type="button" class="btn btn-primary btn-lg" data-action="retry-capture" id="btn-retry-capture">다시 측정하기</button>' +
+      '<div class="log-row">' +
+        '<button type="button" class="btn btn-ghost log-btn" data-action="save-log" id="btn-save-log">⬇ 측정 로그 저장 (JSON)</button>' +
+        '<button type="button" class="btn btn-ghost log-btn log-copy" data-action="copy-log" id="btn-copy-log">복사</button>' +
+      '</div>' +
+      '<p class="tiny log-note">최근 측정의 {t, r} 원시 샘플과 메타(기기명 · 목표 fps/초 · perf · 상태 · 사유)를 이 기기에서만 JSON으로 만들어요. 서버 전송 없음.</p>';
+    box.hidden = false;
+  }
+
+  function retryCapture() {
+    const att = M.lastAttempt || { mode: 'camera' };
+    hideMeasureError();
+    if (att.mode === 'demo') startDemo();
+    else startCamera();
+  }
+
+  function deviceInfo() {
+    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+    let name = '';
+    const m = ua.match(/Android[^;]*;\s*([^;)]+?)(?:\s+Build\/[^)]+)?\)/);
+    if (m && m[1]) name = m[1].trim();
+    if (!name) {
+      const p = ua.match(/\(([^)]+)\)/);
+      if (p && p[1]) name = p[1].split(';')[0].trim();
+    }
+    if (!name) name = (typeof navigator !== 'undefined' && navigator.platform) || 'unknown';
+    return { name: name, platform: (typeof navigator !== 'undefined' && navigator.platform) || '', userAgent: ua };
+  }
+
+  function buildLastLog(mode, samples, a, sec, ok) {
+    const dn = deviceInfo();
+    const reason = ok ? '' : ((a && a.reason) || (a && a.quality === 'unstable' ? 'unstable' : 'weak_signal'));
+    return {
+      meta: {
+        app: 'PulseNote',
+        appVersion: '1.2',
+        createdAt: new Date().toISOString(),
+        source: mode === 'demo' ? 'demo' : 'camera',
+        deviceName: dn.name,
+        platform: dn.platform,
+        userAgent: dn.userAgent,
+        deviceSource: PulseCore.Baseline.normalizeSource(S.settings.deviceSource),
+        targetFps: 30,
+        targetSeconds: sec,
+        durationMs: sec * 1000,
+        sampleCount: samples.length,
+        spanMs: samples.length ? Math.round(samples[samples.length - 1].t) : 0,
+        perf: (a && typeof a.perf === 'number') ? Math.round(a.perf * 100000) / 100000 : null,
+        quality: a ? a.quality : 'check',
+        qualityLabel: a ? (a.qualityLabel || PPG.QUALITY_LABEL[a.quality] || '') : '',
+        status: ok ? 'ok' : 'failed',
+        reason: reason,
+        bpm: a ? a.bpm : null,
+        rmssd: a ? a.rmssd : null,
+        rmssdOk: !!(a && a.rmssdOk),
+        beats: a ? a.beats : 0,
+        validIntervals: a ? a.validIntervals : 0,
+        torch: mode === 'camera' ? !!M.torchSupported : null
+      },
+      samples: samples.map(function (p) {
+        return { t: Math.round(p.t * 10) / 10, r: Math.round(p.r * 100) / 100 };
+      })
+    };
+  }
+
+  function buildLogPayload() {
+    if (!M.lastLog) return null;
+    return {
+      app: 'PulseNote',
+      kind: 'measure-raw-log',
+      version: '1.2',
+      exportedAt: new Date().toISOString(),
+      meta: M.lastLog.meta,
+      samples: M.lastLog.samples
+    };
+  }
+
+  function logFilename() {
+    const d = new Date();
+    const p = function (n) { return n < 10 ? '0' + n : '' + n; };
+    return 'pulsenote-log-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + '.json';
+  }
+
+  function saveLog() {
+    const data = buildLogPayload();
+    if (!data) { toast('저장할 측정 로그가 없어요'); return; }
+    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = logFilename();
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+    toast('측정 로그를 JSON으로 저장했어요 · ' + data.samples.length + '개 샘플');
+  }
+
+  function copyLog() {
+    const data = buildLogPayload();
+    if (!data) { toast('복사할 측정 로그가 없어요'); return; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(JSON.stringify(data)).then(function () {
+        toast('측정 로그 JSON을 복사했어요 · ' + data.samples.length + '개 샘플');
+      }).catch(function () {
+        toast('클립보드 복사가 막혀 있어요 — 측정 로그 저장을 눌러 주세요');
+      });
+    } else {
+      toast('클립보드 복사가 막혀 있어요 — 측정 로그 저장을 눌러 주세요');
+    }
+  }
+
   function finishCapture() {
     const mode = M.mode;
+    const sec = M.seconds || measureSeconds();
+    const totalMs = sec * 1000;
     const samples = M.samples.slice();
     stopTimers();
     stopStream();
 
-    const a = PPG.analyze(samples, { windowMs: 30000, endT: 30000 });
+    const a = PPG.analyze(samples, { windowMs: totalMs, endT: totalMs });
     M.analysis = a;
+    const ok = !!(a.ok && a.quality !== 'unstable' && a.validIntervals >= 3 && a.bpm);
+    M.lastLog = buildLastLog(mode, samples, a, sec, ok);
 
-    if (a.ok && a.quality !== 'unstable' && a.validIntervals >= 3 && a.bpm) {
+    if (ok) {
       M.result = {
         bpm: a.bpm,
         rmssd: a.rmssdOk ? a.rmssd : null,
@@ -723,7 +951,7 @@
         qualityLabel: PPG.QUALITY_LABEL[a.quality],
         source: mode === 'demo' ? 'demo' : 'camera',
         at: Date.now(),
-        duration: 30
+        duration: sec
       };
       M.phase = 'result';
       updateMeasurePanels();
@@ -733,17 +961,7 @@
       M.mode = null;
       M.result = null;
       updateMeasurePanels();
-      let why = '맥박 신호를 충분히 잡지 못했어요.';
-      if (mode === 'camera') {
-        if (a.reason === 'unstable') {
-          why = '맥박 신호가 불안정해요 — 감지 ' + a.beats + '회 · 유효 간격 ' + a.validIntervals + '개로는 믿을 수 있는 결과를 낼 수 없어요(재측정 권장). 손가락을 움직이지 말고 렌즈를 부드럽게 덮은 채 30초 다시 측정해 주세요.';
-        } else if (a.reason === 'too_dark') {
-          why += ' 화면이 너무 어두워요 — 손가락으로 렌즈와 플래시를 부드럽게 덮고, 손을 움직이지 말고 30초 유지해 주세요.';
-        } else {
-          why += ' 손가락 위치를 바꿔 다시 시도하거나, 아래 「데모 파형으로 체험하기」를 눌러 보세요.';
-        }
-      }
-      showMeasureError(why);
+      renderFailurePanel(a);
     }
   }
 
@@ -796,7 +1014,7 @@
     $('#m-result').innerHTML =
       '<div class="result-head">' +
         '<div>' +
-          '<div class="eyebrow">측정 완료 · 30초</div>' +
+          '<div class="eyebrow">측정 완료 · ' + esc(r.duration || 30) + '초</div>' +
           '<h2 class="result-title">오늘의 심박 · HRV</h2>' +
         '</div>' +
         '<span class="chip ' + (isDemo ? 'chip-demo' : 'chip-cam') + '">' + (isDemo ? '데모 측정 · 실제 카메라 아님' : '카메라 측정 · 실측') + '</span>' +
@@ -817,7 +1035,13 @@
       (isDemo
         ? '<div class="callout callout-demo">이 결과는 카메라로 잰 값이 아니라 내장 <b>데모 파형</b>으로 계산한 체험용 값이에요. 저장하면 기록에 <b>데모 측정</b>으로 표시돼요.</div>'
         : '<div class="callout callout-cam">후면 카메라 적색 채널의 맥파로 계산한 실측 값이에요. 손가락을 댄 각도·힘에 따라 오차가 있을 수 있어요.</div>') +
-      '<p class="tiny result-note">같은 자세로 매일 비슷한 시간에 재면 기준선과의 변화가 더 잘 보여요. 참고용 추정치예요.</p>' +
+      '<p class="tiny result-note">같은 자세로 매일 비슷한 시간에 재면 기준선과의 변화가 더 잘 보여요. 참고용 추정치예요.' +
+        (r.duration === 60 ? ' 60초 (HRV 권장) 모드 — HRV(간이 RMSSD 추정)를 60초 구간으로 계산했어요.' : '') + '</p>' +
+      '<div class="log-row result-log" id="result-log-row">' +
+        '<button type="button" class="btn btn-ghost log-btn" data-action="save-log" id="btn-save-log">⬇ 측정 로그 저장 (JSON)</button>' +
+        '<button type="button" class="btn btn-ghost log-btn log-copy" data-action="copy-log" id="btn-copy-log">복사</button>' +
+      '</div>' +
+      '<p class="tiny log-note">최근 측정의 {t, r} 원시 샘플과 메타(기기명 · 목표 fps/초 · perf · 상태 · 사유)를 이 기기에서만 JSON으로 만들어요. 서버 전송 없음.</p>' +
       '<button type="button" class="btn btn-primary btn-lg" data-action="save-result" id="btn-save-result">오늘 기록에 저장</button>' +
       '<button type="button" class="btn btn-ghost btn-lg" data-action="measure-again">다시 측정</button>';
   }
@@ -839,6 +1063,7 @@
       source: r.source,
       device: PulseCore.Baseline.normalizeSource(S.settings.deviceSource),
       hrvMetric: PulseCore.Baseline.HRV_DEFAULT_METRIC,
+      durationSec: r.duration || 30,
       ok: true,
       isSample: false,
       beats: r.beats,
@@ -1116,7 +1341,7 @@
         '<p class="tiny">심박 · HRV(간이 RMSSD 추정) 수치는 카메라 맥파를 바탕으로 한 참고용 추정치예요. 같은 자세로 같은 시간에 반복 측정해 추세로 봐 주세요. 2026년 식약처 「의료기기와 개인용 건강관리제품(웰니스) 판단기준」(지침서-0091-03, 2026-02-12 개정)의 비의료 웰니스 범위(맥박 · 수면 등 모니터링과 생활습관 가이드) 안에서 설계했어요.</p>' +
         '<p class="tiny">모든 기록은 이 기기의 브라우저(localStorage)에만 저장되며 외부로 전송되지 않아요. 영상은 저장하지도, 전송하지도 않아요.</p>' +
       '</section>' +
-      '<div class="about tiny">PulseNote v1.1.1 프로토타입 · 개인 기준선 정규화 · 2026-12-30 · 오프라인 지원 PWA</div>';
+      '<div class="about tiny">PulseNote v1.2 프로토타입 · 측정 가이드 · {t, r} 로그 · 60초 모드 · 14일 기준선 온보딩 · 2026-12-31 · 오프라인 지원 PWA</div>';
   }
 
   function setDeviceSource(id) {
@@ -1211,6 +1436,10 @@
       case 'save-sheet': saveSheet(); break;
       case 'start-camera': startCamera(); break;
       case 'start-demo': startDemo(); break;
+      case 'measure-seconds': setMeasureSeconds(t.dataset.seconds); break;
+      case 'retry-capture': retryCapture(); break;
+      case 'save-log': saveLog(); break;
+      case 'copy-log': copyLog(); break;
       case 'demo-speed': setDemoSpeed(Number(t.dataset.speed)); break;
       case 'cancel-capture': cancelCapture(); break;
       case 'save-result': saveResult(); break;

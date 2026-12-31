@@ -737,7 +737,7 @@
   };
 
   root.PulseCore = {
-    version: 1.1,
+    version: 1.2,
     PPG: PPG,
     Engine: Engine,
     Baseline: Baseline,

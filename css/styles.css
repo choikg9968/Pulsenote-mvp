@@ -648,6 +648,56 @@ body.no-scroll { overflow: hidden; }
 .device-btn.active .device-check { background: var(--mint); border-color: var(--mint); color: #06110E; }
 .set-note { margin: 6px 0 0; }
 
+/* =========================================================
+   v1.2 — 측정 가이드 · 30/60초 모드 · 재시도 · {t,r} 로그 · 14일 온보딩
+   ========================================================= */
+.guide-head, .mode-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+.guide-list { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.guide-line { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; color: var(--text-2); line-height: 1.5; }
+.guide-line b { color: var(--text); }
+.guide-ico { flex: none; width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(95, 227, 192, 0.14); font-size: 13px; }
+.mode-card { margin-bottom: 12px; }
+.mode-seg { margin-bottom: 8px; }
+.mode-seg .seg-btn { padding: 10px 4px; font-size: 13px; }
+.mode-desc { margin: 0 2px; }
+
+.live-guide {
+  list-style: none; display: flex; justify-content: space-between; gap: 6px;
+  margin: 0 0 10px; padding: 8px 10px; border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line);
+  font-size: 10.5px; color: var(--text-2); line-height: 1.35;
+}
+.live-guide li { flex: 1; min-width: 0; text-align: center; }
+.live-guide b { display: block; color: var(--text); font-size: 11px; }
+
+.retry-head { display: flex; flex-direction: column; gap: 4px; }
+.retry-badge {
+  align-self: flex-start; font-size: 10.5px; font-weight: 800; letter-spacing: 0.02em;
+  padding: 3px 8px; border-radius: 999px; background: rgba(255, 126, 126, 0.16);
+  color: #FFB4AC; border: 1px solid rgba(255, 126, 126, 0.35);
+}
+.retry-title { font-size: 15.5px; font-weight: 800; color: #FFE1E1; letter-spacing: -0.01em; }
+.retry-detail { margin: 6px 0 0; color: #FFC4C4; font-size: 12.5px; }
+.retry-tips { margin: 10px 0 12px; padding: 0 0 0 18px; display: flex; flex-direction: column; gap: 5px; color: #FFD9D9; font-size: 12.5px; line-height: 1.5; }
+.retry-tips li::marker { color: #FF9A9A; }
+#m-error .log-row { margin-top: 10px; }
+.log-row { display: flex; gap: 8px; align-items: stretch; }
+.log-btn { flex: 1; padding: 10px 10px; font-size: 12.5px; border-radius: 14px; }
+.log-copy { flex: 0 0 auto; }
+.log-note { margin: 6px 2px 12px; }
+.error-card .log-note { color: #FFB9B9; opacity: 0.85; }
+.result-log { margin: 0 0 2px; }
+
+.onboard-card { margin-top: 10px; padding: 0; overflow: hidden; }
+.onboard-summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 13px 16px; }
+.onboard-summary::-webkit-details-marker { display: none; }
+.onboard-summary .eyebrow { color: var(--text-2); }
+.onboard-chev { color: var(--muted); font-size: 12px; transition: transform 0.18s; }
+.onboard-card[open] .onboard-chev { transform: rotate(180deg); }
+.onboard-body { padding: 0 16px 14px; display: flex; flex-direction: column; gap: 6px; }
+.onboard-body p { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--text-2); }
+.onboard-body b { color: var(--text); }
+
 /* small refinements */
 ::selection { background: rgba(95, 227, 192, 0.3); }
 @media (prefers-reduced-motion: reduce) {

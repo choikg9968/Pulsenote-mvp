@@ -2,7 +2,7 @@
  * PulseNote service worker — offline-first shell for the static prototype.
  * No network data is used by the app itself; only these local files are cached.
  */
-const CACHE = 'pulsenote-v4';
+const CACHE = 'pulsenote-v5';
 const ASSETS = [
   './',
   './index.html',
