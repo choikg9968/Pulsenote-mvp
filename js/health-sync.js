@@ -1,12 +1,14 @@
 /*
- * PulseNote — 워치 연동 어댑터 (Health Connect · Capacitor 네이티브 전용, v1.3.0)
+ * PulseNote — 워치 연동 어댑터 (Health Connect · Capacitor 네이티브 전용, v1.3.0 → v1.3.2 혈압 추가)
  * ============================================================================
  * · 웹 브라우저/PWA에서는 아무 것도 하지 않는다(window.Capacitor 없음 → isNative() false).
  *   기존 카메라 30초 PPG 흐름은 100% 그대로 동작하고 콘솔 에러도 0이다.
  * · Capacitor 네이티브(window.Capacitor.isNativePlatform() === true)에서만
  *   @capgo/capacitor-health 플러그인(Capacitor.Plugins.Health)을 호출한다.
- * · 읽기 권한 5개(최소 · 쓰기 0):
- *     READ_HEART_RATE · READ_RESTING_HEART_RATE · READ_HEART_RATE_VARIABILITY · READ_SLEEP · READ_STEPS
+ * · 읽기 권한 6개(최소 · 쓰기 0) — v1.3.2에서 READ_BLOOD_PRESSURE만 추가:
+ *     READ_HEART_RATE · READ_RESTING_HEART_RATE · READ_HEART_RATE_VARIABILITY · READ_SLEEP · READ_STEPS · READ_BLOOD_PRESSURE
+ *   혈압 데이터 타입 이름은 @capgo/capacitor-health 9.0.1 정의에서 'bloodPressure'(샘플: systolic/diastolic mmHg).
+ *   혈압은 비의료 참고용으로만 쓰고 점수·기준선 계산에는 넣지 않는다.
  *   삼성헬스→Health Connect 공식 매핑에는 HRV(RMSSD)·안정시 심박이 없어서
  *   READ_HEART_RATE(일반 심박 시계열)를 반드시 포함하고, RHR 기록이 없으면
  *   PulseCore.Watch 가 HR 시계열에서 derivedRestingHr(파생)를 계산한다.
@@ -16,7 +18,7 @@
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '1.3.1';
+  const APP_VERSION = '1.3.2';
   const PLUGIN_NAME = 'Health';
   const MAX_PERMISSION_DAYS = 14;
 
@@ -25,18 +27,20 @@
     'android.permission.health.READ_RESTING_HEART_RATE',
     'android.permission.health.READ_HEART_RATE_VARIABILITY',
     'android.permission.health.READ_SLEEP',
-    'android.permission.health.READ_STEPS'
+    'android.permission.health.READ_STEPS',
+    'android.permission.health.READ_BLOOD_PRESSURE'
   ];
-  const READ_TYPES = ['heartRate', 'restingHeartRate', 'heartRateVariability', 'sleep', 'steps'];
+  const READ_TYPES = ['heartRate', 'restingHeartRate', 'heartRateVariability', 'sleep', 'steps', 'bloodPressure'];
   const WRITE_TYPES = [];
   const TYPE_LABEL = {
     heartRate: '심박(HR)',
     restingHeartRate: '안정시 심박',
     heartRateVariability: 'HRV(RMSSD)',
     sleep: '수면',
-    steps: '걸음'
+    steps: '걸음',
+    bloodPressure: '혈압'
   };
-  const READ_LIMIT = { heartRate: 5000, restingHeartRate: 200, heartRateVariability: 1000, sleep: 200, steps: 1000 };
+  const READ_LIMIT = { heartRate: 5000, restingHeartRate: 200, heartRateVariability: 1000, sleep: 200, steps: 1000, bloodPressure: 200 };
 
   function core() { return global.PulseCore; }
   function watch() { return global.PulseCore && global.PulseCore.Watch; }
@@ -95,7 +99,7 @@
     const p = getPlugin();
     if (!p || typeof p.requestAuthorization !== 'function') return null;
     try {
-      /* 읽기 5종만 · 쓰기 0 */
+      /* 읽기 6종만(심박·안정시 심박·HRV·수면·걸음·혈압) · 쓰기 0 */
       return await p.requestAuthorization({ read: READ_TYPES, write: WRITE_TYPES });
     } catch (e) {
       return { error: errText(e), readAuthorized: [], readDenied: READ_TYPES.slice(), writeAuthorized: [], writeDenied: [] };
@@ -127,7 +131,7 @@
   /* ---------- 원시 샘플 읽기 (최근 N일, 기본 14일 — Health Connect 기본 조회 한도 30일 이내) ---------- */
   async function readRaw(days, now) {
     const p = getPlugin();
-    const out = { heartRate: [], restingHeartRate: [], heartRateVariability: [], sleep: [], steps: [], __errors: [] };
+    const out = { heartRate: [], restingHeartRate: [], heartRateVariability: [], sleep: [], steps: [], bloodPressure: [], __errors: [] };
     if (!p || typeof p.readSamples !== 'function') { out.__errors.push('no_plugin'); return out; }
     const end = now ? new Date(now) : new Date();
     const span = Math.min(days > 0 ? days : MAX_PERMISSION_DAYS, MAX_PERMISSION_DAYS);
@@ -161,7 +165,8 @@
       restingHr: len(raw.restingHeartRate),
       hrv: len(raw.heartRateVariability),
       sleep: len(raw.sleep),
-      steps: len(raw.steps)
+      steps: len(raw.steps),
+      bloodPressure: len(raw.bloodPressure)
     };
   }
 
@@ -262,6 +267,7 @@
       hrvDays: s.hrvDays,
       sleepDays: s.sleepDays,
       stepsDays: s.stepsDays,
+      bpDays: s.bpDays,
       noRhrDays: s.noRhrDays,
       hrvSwitch: hrvSwitch,
       lastCounts: counts,
