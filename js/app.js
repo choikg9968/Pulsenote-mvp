@@ -11,6 +11,31 @@
   /* 순수 코어(core-engine.js)의 계산 모듈 — UI와 분리되어 있음 */
   const Engine = PulseCore.Engine;
   const PPG = PulseCore.PPG;
+  const WatchCore = PulseCore.Watch;
+
+  /* v1.3 워치(Health Connect) 표시 도우미 */
+  function isWatchRec(r) { return !!(r && WatchCore && WatchCore.isWatchRecord(r)); }
+  function watchSourceLabel(r) {
+    if (!isWatchRec(r)) return '';
+    return '워치 자동 · ' + PulseCore.Baseline.deviceLabel(r.device);
+  }
+  function fmtMinutes(min) {
+    if (min == null || !isFinite(min)) return '—';
+    const h = Math.floor(min / 60);
+    const m = Math.round(min % 60);
+    return h ? h + '시간 ' + (m < 10 ? '0' + m : m) + '분' : m + '분';
+  }
+  function fmtCount(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function fmtSyncTime(iso) {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    const today = Store.todayStr();
+    const ds = Store.dateStr(d);
+    const hm = Store.fmtTime(d.getTime());
+    if (ds === today) return '오늘 ' + hm;
+    if (ds === Store.addDays(today, -1)) return '어제 ' + hm;
+    return Store.fmtMonthDay(ds) + ' ' + hm;
+  }
 
   /* v1.1.1 실기기 물리 측정용 신호 세기(perf) 1줄 — 숫자일 때만 toFixed(4), 없으면 미표시 */
   function perfText(perf) {
@@ -34,7 +59,11 @@
     pendingDeleteId: null,
     resetConfirm: false,
     homeAnimated: false,
-    sheetDraft: null
+    sheetDraft: null,
+    watchBusy: false,
+    watchChecked: false,
+    watchAvail: null,
+    watchPerm: null
   };
 
   const BAND = {
@@ -67,23 +96,26 @@
     return s + '%';
   }
 
-  /* ---------- v1.1 개인 기준선(기기별 정규화) ---------- */
-  function baselineContext() {
+  /* ---------- v1.1 개인 기준선(기기별 정규화) — v1.3: 기준 기기의 레코드만 비교 ---------- */
+  function baselineContext(srcOverride) {
     const B = PulseCore.Baseline;
     const today = Store.todayStr();
-    const src = B.normalizeSource(S.settings.deviceSource);
+    const src = B.normalizeSource(srcOverride || S.settings.deviceSource);
     const changedAt = S.settings.deviceChangedAt;
-    const recal = !!(changedAt && today >= changedAt && today <= PulseCore.date.addDays(changedAt, B.RECALIBRATION_DAYS));
+    const recal = !srcOverride && !!(changedAt && today >= changedAt && today <= PulseCore.date.addDays(changedAt, B.RECALIBRATION_DAYS));
+    const metric = WatchCore.hrvMetricFor(src);
     const base = B.computePersonalBaseline(S.records, src, {
       today: today,
-      windowDays: recal ? B.RECALIBRATION_DAYS : B.BASELINE_WINDOW_DAYS
+      windowDays: recal ? B.RECALIBRATION_DAYS : B.BASELINE_WINDOW_DAYS,
+      hrvMetric: metric
     });
-    const rec = Store.todayRecord(S);
+    /* 기기별 대표 레코드 — 오늘의 최신 레코드가 다른 기기(폰 PPG)여도 "기기 변경 · 재보정 중"을 잘못 띄우지 않는다 */
+    const rec = Store.todayRecordFor(S, src);
     const cmp = rec ? B.compareToBaseline({
       bpm: rec.bpm, rmssd: rec.rmssd,
-      device: B.recordSource(rec), hrvMetric: rec.hrvMetric || B.HRV_DEFAULT_METRIC
-    }, base, { recalibrationBaseline: B.recalibrationBaseline(S.records, src, { today: today }) }) : null;
-    return { base: base, cmp: cmp, recal: recal, rec: rec };
+      device: B.recordSource(rec), hrvMetric: rec.hrvMetric || metric
+    }, base, { recalibrationBaseline: B.recalibrationBaseline(S.records, src, { today: today, hrvMetric: metric }) }) : null;
+    return { base: base, cmp: cmp, recal: recal, rec: rec, src: src, metric: metric };
   }
 
   function truncate(str, len) {
@@ -111,7 +143,7 @@
     });
     if (UI.tab === 'home') renderHome();
     else if (UI.tab === 'trends') renderTrends();
-    else if (UI.tab === 'settings') renderSettings();
+    else if (UI.tab === 'settings') { renderSettings(); if (window.HealthSync && window.HealthSync.isSupported()) refreshWatchStatus(false); }
     else if (UI.tab === 'measure') renderMeasureIdle();
   }
 
@@ -140,6 +172,7 @@
     if (rec) {
       if (rec.isSample) srcChip = '<span class="chip chip-sample">샘플 데이터</span>';
       else if (rec.source === 'demo') srcChip = '<span class="chip chip-demo">데모 측정</span>';
+      else if (isWatchRec(rec)) srcChip = '<span class="chip chip-watch">' + esc(watchSourceLabel(rec)) + '</span>';
       else srcChip = '<span class="chip chip-cam">카메라 측정</span>';
     }
 
@@ -162,9 +195,14 @@
     /* why chips */
     let whyChips = '';
     if (rec && base) {
-      const hrvPct = rec.rmssd ? Math.round((rec.rmssd / base.rmssd - 1) * 100) : 0;
+      if (rec.rmssd) {
+        const hrvPct = base.rmssd ? Math.round((rec.rmssd / base.rmssd - 1) * 100) : 0;
+        whyChips += '<span class="why-chip">HRV 기준선 ' + esc(signed(hrvPct, '%')) + '</span>';
+      } else {
+        /* 워치에 HRV가 없는 것은 정상 케이스(삼성헬스 → Health Connect HRV 미동기화) */
+        whyChips += '<span class="why-chip">HRV 기록 없음</span>';
+      }
       const hrDiff = Math.round(rec.bpm - base.bpm);
-      whyChips += '<span class="why-chip">HRV 기준선 ' + esc(signed(hrvPct, '%')) + '</span>';
       whyChips += '<span class="why-chip">심박 기준선 ' + esc(signed(hrDiff)) + '</span>';
       whyChips += '<span class="why-chip">수면 ' + esc(Engine.sleepLabel(S.today.sleep)) + '</span>';
       if (S.today.tags.length) whyChips += '<span class="why-chip why-tag">태그 ' + esc(S.today.tags.join(' · ')) + '</span>';
@@ -174,13 +212,14 @@
     let hrVal = '--', hrvVal = '--', hrSub = '측정 전', hrvSub = '측정 전', hrCls = '', hrvCls = '';
     if (rec) {
       const hrDiff = Math.round(rec.bpm - base.bpm);
-      const hrvPct = rec.rmssd ? Math.round((rec.rmssd / base.rmssd - 1) * 100) : null;
+      const hrvPct = (rec.rmssd && base.rmssd) ? Math.round((rec.rmssd / base.rmssd - 1) * 100) : null;
       hrVal = esc(rec.bpm);
-      hrSub = '기준선 ' + esc(signed(hrDiff));
+      hrSub = '기준선 ' + esc(signed(hrDiff)) + (rec.restingHrSource === 'derived' ? ' · HR 파생' : '');
       hrCls = hrDiff < 0 ? 'good' : hrDiff > 0 ? 'warn' : '';
       hrvVal = rec.rmssd ? esc(rec.rmssd) : '—';
-      if (hrvPct == null) { hrvSub = '기준선 —'; } else { hrvSub = '기준선 ' + esc(signed(hrvPct, '%')); hrvCls = hrvPct > 0 ? 'good' : hrvPct < 0 ? 'warn' : ''; }
+      if (hrvPct == null) { hrvSub = rec.rmssd ? '기준선 —' : 'HRV 기록 없음'; } else { hrvSub = '기준선 ' + esc(signed(hrvPct, '%')); hrvCls = hrvPct > 0 ? 'good' : hrvPct < 0 ? 'warn' : ''; }
     }
+    const hrvMetricLabel = (rec && rec.hrvMetric) ? rec.hrvMetric : 'RMSSD';
     const sleepLabel = Engine.sleepLabel(S.today.sleep);
     const memoText = S.today.memo ? truncate(S.today.memo, 9) : '메모 추가';
     const sleepCls = S.today.sleep === 'good' ? 'good' : S.today.sleep === 'short' ? 'warn' : '';
@@ -195,6 +234,33 @@
 
     const dash = 515.22;
 
+    /* v1.3 워치 레코드 요약 1줄 — 수면 시간 · 걸음 · HRV 샘플 · 안정시 심박 출처 */
+    let watchLineHtml = '';
+    if (rec && isWatchRec(rec)) {
+      const bits = [];
+      if (rec.sleepMinutes != null) bits.push('수면 ' + fmtMinutes(rec.sleepMinutes));
+      if (rec.steps != null) bits.push('걸음 ' + fmtCount(rec.steps));
+      if (rec.hrvSampleCount != null) bits.push('HRV 샘플 ' + rec.hrvSampleCount + '개' + (rec.hrvWindow === 'overnight' ? ' (수면 중)' : ''));
+      bits.push(rec.restingHrSource === 'derived' ? '안정시 심박 파생(HR 기록에서 계산)' : '안정시 심박 기록값');
+      watchLineHtml = '<p class="tiny watch-line" id="home-watch-line">' + esc(bits.join(' · ')) + '</p>';
+    }
+
+    /* v1.3 워치 연동 스트립 — 네이티브: 상태+동기화 버튼 / 웹: 안내 1줄 */
+    const HS = window.HealthSync;
+    const watchNativeOn = !!(HS && HS.isNative());
+    let homeWatchCardHtml = '';
+    if (watchNativeOn) {
+      const ws = S.settings.watchSync;
+      const nDays = HS.watchDaysInRange(S, 14, today);
+      homeWatchCardHtml = '<section class="card watch-strip" id="home-watch-card">' +
+        '<div class="watch-strip-info"><div class="eyebrow">워치 연동 · Health Connect</div>' +
+        '<div class="tiny" id="home-watch-status">' + (nDays ? ('최근 14일 중 ' + nDays + '일 수신' + (ws && ws.at ? ' · 마지막 ' + esc(fmtSyncTime(ws.at)) : '')) : '아직 받은 워치 기록이 없어요') + '</div></div>' +
+        '<button type="button" class="btn btn-secondary watch-strip-btn" data-action="watch-connect" id="btn-home-watch-sync">' + (nDays ? '지금 동기화' : '워치 연결하기') + '</button>' +
+        '</section>';
+    } else {
+      homeWatchCardHtml = '<p class="tiny center watch-available" id="home-watch-available">⌚ 워치 연동(Health Connect)은 Android 앱에서 사용 가능해요</p>';
+    }
+
     /* v1.1 내 기준선 카드 — 선택 기기(source) 기준 보정 상태 / 평소 대비 % */
     const bc = baselineContext();
     const bb = bc.base;
@@ -203,9 +269,9 @@
     const calWord = bc.recal ? '재보정 중 ' : '보정 중 ';
     if (bcmp && !bcmp.calibrating) {
       bBadge = bcmp.label; bBadgeCls = bcmp.status;
-      bMain = '평소 대비 BPM ' + signedPct(bcmp.deltaPct) + ' · HRV ' + signedPct(bcmp.hrvDeltaPct);
+      bMain = '평소 대비 BPM ' + signedPct(bcmp.deltaPct) + ' · HRV(' + bb.hrvMetric + ') ' + signedPct(bcmp.hrvDeltaPct);
       bSub = '같은 기기 최근 ' + bb.windowDays + '일 평균(' + Math.round(bb.bpm.mean) + ' BPM · ' +
-        (bb.hrv.mean != null ? Math.round(bb.hrv.mean) + ' ms ' + bb.hrvMetric : '—') + ') · 표본 ' + bb.n + '회';
+        (bb.hrv.mean != null ? Math.round(bb.hrv.mean) + ' ms ' + bb.hrvMetric : 'HRV 기록 없음') + ') · 표본 ' + bb.n + '회';
     } else if (bcmp) {
       bBadgeCls = 'calibrating';
       const isRecal = bcmp.status === 'recalibrating';
@@ -242,6 +308,8 @@
         '<div class="onboard-body">' +
           '<p>워치·링·폰은 <b>기기마다 심박·HRV 절대값이 달라요</b>. 그래서 기기별 절대값 대신 <b>같은 기기 최근 14일 내 평균 대비 변화(%)</b>로 오늘을 봐요.</p>' +
           '<p>같은 기기로 <b>3회 이상</b> 재면 내 기준선이 만들어지고, 기기를 바꾸면 <b>7일</b> 동안 새 기기에 맞춰 자동으로 다시 보정해요.</p>' +
+          '<p>애플워치 HRV는 <b>SDNN</b>, 안드로이드 워치(Health Connect) HRV는 <b>RMSSD</b>라 숫자를 서로 비교하지 않아요. 같은 기기·같은 지표끼리만 비교해요.</p>' +
+          '<p>삼성헬스는 Health Connect로 HRV·안정시 심박을 보내지 않을 수 있어요. 그때는 수면 중 <b>심박 기록(HR)</b>에서 안정시 심박을 계산(파생)하고, HRV가 없어도 휴식심박·수면·걸음으로 기준선을 만들어요.</p>' +
         '</div>' +
       '</details>';
 
@@ -296,7 +364,7 @@
           '<div class="m-sub ' + hrCls + '">' + hrSub + '</div>' +
         '</div>' +
         '<div class="metric">' +
-          '<div class="m-label"><span class="m-dot dot-hrv"></span>HRV<small class="m-label-sub">RMSSD</small></div>' +
+          '<div class="m-label"><span class="m-dot dot-hrv"></span>HRV<small class="m-label-sub">' + esc(hrvMetricLabel) + '</small></div>' +
           '<div class="m-val">' + hrvVal + '<small>ms</small></div>' +
           '<div class="m-sub ' + hrvCls + '">' + hrvSub + '</div>' +
         '</div>' +
@@ -306,6 +374,9 @@
           '<div class="m-sub ' + (S.today.memo ? 'memo' : '') + '">' + esc(memoText) + ' <span class="m-edit">›</span></div>' +
         '</button>' +
       '</div>' +
+
+      watchLineHtml +
+      homeWatchCardHtml +
 
       '<button type="button" class="cta" data-action="go-measure" id="btn-cta-measure">' +
         '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M2 12h4l2.2-6 3.2 12 2.6-9 1.6 3H22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
@@ -458,6 +529,11 @@
     } else {
       note.textContent = '카메라 권한을 허용하면 후면 카메라와 플래시를 켜요. 실기기 Android Chrome 권장.';
       btn.disabled = false;
+    }
+    /* v1.3 오늘 워치에서 자동으로 가져온 날 — 측정 화면 안내 1줄 */
+    const trToday = Store.todayRecord(S);
+    if (trToday && isWatchRec(trToday)) {
+      note.textContent = '오늘은 워치에서 자동으로 가져왔어요. 폰 스팟 체크도 언제든 가능해요. ' + note.textContent;
     }
     $$('#m-idle [data-action="demo-speed"]').forEach(function (b) {
       const on = Number(b.dataset.speed) === UI.demoSpeed;
@@ -848,7 +924,7 @@
     return {
       meta: {
         app: 'PulseNote',
-        appVersion: '1.2.1',
+        appVersion: '1.3.0',
         createdAt: new Date().toISOString(),
         source: mode === 'demo' ? 'demo' : 'camera',
         deviceName: dn.name,
@@ -885,7 +961,7 @@
     return {
       app: 'PulseNote',
       kind: 'measure-raw-log',
-      version: '1.2.1',
+      version: '1.3.0',
       exportedAt: new Date().toISOString(),
       meta: M.lastLog.meta,
       samples: M.lastLog.samples
@@ -990,12 +1066,13 @@
     const perfTxt = perfText(r.perf);
     const perfHtml = perfTxt ? '<div class="perf-line" id="result-perf">' + esc(perfTxt) + '</div>' : '';
 
-    /* v1.1 내 평소 대비 — 같은 기기 기준선 대비 BPM/HRV 변화율 (보정 중이면 보정 N/3회) */
+    /* v1.1 내 평소 대비 — 같은 기기 기준선 대비 BPM/HRV 변화율 (보정 중이면 보정 N/3회)
+       v1.3 카메라·데모 측정은 항상 폰 손가락 PPG(phone_ppg) 기준선과 비교한다 */
     const B = PulseCore.Baseline;
-    const bctx = baselineContext();
+    const bctx = baselineContext('phone_ppg');
     const bcmp = B.compareToBaseline({
-      bpm: r.bpm, rmssd: r.rmssd, device: bctx.base.source, hrvMetric: B.HRV_DEFAULT_METRIC
-    }, bctx.base, { recalibrationBaseline: B.recalibrationBaseline(S.records, bctx.base.source, { today: Store.todayStr() }) });
+      bpm: r.bpm, rmssd: r.rmssd, device: 'phone_ppg', hrvMetric: B.HRV_DEFAULT_METRIC
+    }, bctx.base, { recalibrationBaseline: B.recalibrationBaseline(S.records, 'phone_ppg', { today: Store.todayStr() }) });
     let baselineHtml;
     if (bcmp.ready) {
       baselineHtml = '<div class="result-baseline" id="result-baseline-compare">' +
@@ -1063,7 +1140,8 @@
       tags: S.today.tags.slice(),
       memo: S.today.memo || '',
       source: r.source,
-      device: PulseCore.Baseline.normalizeSource(S.settings.deviceSource),
+      /* 카메라·데모 측정은 폰 손가락 PPG(phone_ppg) 레코드 — 기준 기기 설정(워치)과 섞지 않는다 */
+      device: 'phone_ppg',
       hrvMetric: PulseCore.Baseline.HRV_DEFAULT_METRIC,
       durationSec: r.duration || 30,
       ok: true,
@@ -1221,6 +1299,7 @@
     recs.forEach(function (r) {
       const srcChip = r.isSample ? '<span class="chip chip-sample">샘플 데이터</span>'
         : r.source === 'demo' ? '<span class="chip chip-demo">데모 측정</span>'
+        : isWatchRec(r) ? '<span class="chip chip-watch">' + esc(watchSourceLabel(r)) + '</span>'
         : '<span class="chip chip-cam">카메라 측정</span>';
       const rst = Engine.statusFor(r.score);
       const tagChips = (r.tags || []).map(function (id) {
@@ -1240,7 +1319,9 @@
         '<div class="rec-mid">' +
           '<span class="rec-score band-' + rst.id + '">' + esc(r.score) + '<small>점</small></span>' +
           '<span class="rec-status">' + esc(rst.label) + '</span>' +
-          '<span class="rec-nums">심박 ' + esc(r.bpm) + ' · HRV ' + (r.rmssd ? esc(r.rmssd) + 'ms' : '—') + ' · 수면 ' + esc(Engine.sleepLabel(r.sleep)) + '</span>' +
+          '<span class="rec-nums">심박 ' + esc(r.bpm) + ' · HRV' + (r.hrvMetric ? '(' + esc(r.hrvMetric) + ')' : '') + ' ' + (r.rmssd ? esc(r.rmssd) + 'ms' : '—') + ' · 수면 ' + esc(Engine.sleepLabel(r.sleep)) +
+            (r.sleepMinutes != null ? ' (' + esc(fmtMinutes(r.sleepMinutes)) + ')' : '') +
+            (r.steps != null ? ' · 걸음 ' + esc(fmtCount(r.steps)) : '') + '</span>' +
         '</div>' +
         ((tagChips || r.memo) ? '<div class="rec-foot">' + tagChips + (r.memo ? '<span class="rec-memo">“' + esc(r.memo) + '”</span>' : '') + '</div>' : '') +
         '</li>';
@@ -1265,21 +1346,110 @@
   }
 
   /* =========================================================
+   * v1.3 WATCH (Health Connect) — 상태 카드 · 동기화
+   * ========================================================= */
+  const WATCH_STEPS = [
+    '갤럭시워치4를 Galaxy Wearable 앱으로 폰과 페어링하고, 삼성헬스(Samsung Health) 앱에서 워치를 연결해요.',
+    '삼성헬스 앱 → 오른쪽 위 ⋮ → 설정 → Health Connect(또는 “연결된 서비스 · Health Connect”)로 들어가요.',
+    '“Health Connect에 데이터 보내기”를 켜요 (심박 · 수면 · 걸음).',
+    '폰 설정 → Health Connect → 앱 권한 → PulseNote → 심박 · 안정시 심박 · HRV · 수면 · 걸음 허용.',
+    '아래 “권한 요청하고 최근 14일 동기화”를 누르면 끝 — 다음부터는 앱을 열 때마다 자동으로 가져와요.'
+  ];
+
+  function renderWatchCard() {
+    const H = window.HealthSync;
+    const st = S.settings;
+    const native = !!(H && H.isNative());
+    const supported = !!(H && H.isSupported());
+    const ws = st.watchSync;
+    const watchRow = function (name, desc, chipHtml, extraHtml) {
+      return '<div class="watch-row">' +
+        '<div class="watch-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20"><rect x="7" y="6" width="10" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 6V3.5h6V6M9 18v2.5h6V18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></div>' +
+        '<div class="watch-info"><div class="watch-name">' + esc(name) + '</div><div class="tiny">' + desc + '</div>' +
+        (extraHtml || '') + '</div>' + chipHtml + '</div>';
+    };
+    const help = '<details class="watch-help" id="watch-help"><summary class="onboard-summary"><span class="eyebrow">Galaxy Watch 4 → Samsung Health → Health Connect 켜는 순서</span><span class="onboard-chev" aria-hidden="true">▾</span></summary>' +
+      '<ol class="watch-help-list">' + WATCH_STEPS.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>' +
+      '<p class="tiny">Health Connect 앱이 없으면 Play 스토어에서 “Health Connect by Android”를 설치해 주세요(Android 14 이상은 기본 내장).</p>' +
+      '<p class="tiny">삼성헬스는 HRV(RMSSD) · 안정시 심박을 Health Connect로 보내지 않을 수 있어요. 그때는 수면 중 심박(HR) 기록에서 안정시 심박을 계산(파생)하고, HRV 없이도 휴식심박 · 수면 · 걸음으로 기준선을 만들어요.</p></details>';
+    const policy = '<p class="tiny set-foot" id="watch-policy">건강관리(웰니스) 개인 추적 전용이며, 보험 인수 · 신용 · 고용 판단에 사용되지 않아요. 읽기 권한 5개(심박 · 안정시 심박 · HRV · 수면 · 걸음)만 쓰고 쓰기 권한은 요청하지 않아요.</p>' +
+      '<p class="tiny set-foot">🔒 워치 기록은 이 기기 안에서만 읽고 저장해요. 서버로 보내지 않아요. 제조사 알고리즘 값이에요 — 같은 기기 평균 대비 변화로 봐요.</p>';
+
+    if (!native) {
+      return '<section class="card set-card" id="watch-card">' +
+        '<div class="card-head"><h2>워치 연동 · Health Connect</h2><span class="chip chip-soon" id="watch-chip">Android 앱에서 사용 가능</span></div>' +
+        watchRow('Android · Health Connect', '갤럭시워치4 → 삼성헬스 → Health Connect에서 심박 · 수면 · 걸음을 자동으로 받아와요.', '<span class="chip chip-soon">Android 앱에서 사용 가능</span>', '<div class="tiny watch-when">지금은 웹 버전이라 카메라 30초 체크만 동작해요</div>') +
+        watchRow('Apple · HealthKit', '아이폰 앱(HealthKit)은 3단계 예정이에요.', '<span class="chip chip-soon">준비 중</span>', '') +
+        help + policy +
+      '</section>';
+    }
+
+    const avail = UI.watchAvail;
+    const perm = UI.watchPerm;
+    const nDays = supported ? H.watchDaysInRange(S, 14, Store.todayStr()) : 0;
+    const authCount = (perm && H) ? H.authorizedTypes(perm).length : null;
+    let chip, chipCls;
+    if (UI.watchBusy) { chip = '동기화 중…'; chipCls = 'chip-soon'; }
+    else if (!supported) { chip = 'Health Connect 없음'; chipCls = 'chip-soon'; }
+    else if (avail && !avail.available) { chip = 'Health Connect 사용 불가'; chipCls = 'chip-soon'; }
+    else if (nDays) { chip = '연결됨 · ' + nDays + '일 수신'; chipCls = 'chip-cam'; }
+    else if (authCount) { chip = '권한 허용됨 · 기록 없음'; chipCls = 'chip-soon'; }
+    else { chip = '연결 전'; chipCls = 'chip-soon'; }
+
+    let statusLines = '';
+    if (perm && H && authCount != null && authCount < H.READ_TYPES.length) {
+      const miss = H.missingTypes(perm).map(function (t) { return H.TYPE_LABEL[t] || t; });
+      statusLines += '<div class="tiny watch-miss" id="watch-missing">허용되지 않은 항목: ' + esc(miss.join(' · ')) + ' — 그 항목만 빼고 계속 동작해요</div>';
+    }
+    if (avail && !avail.available && avail.reason) {
+      statusLines += '<div class="tiny watch-miss">' + esc(avail.reason) + '</div>';
+    }
+    const syncBits = [];
+    if (ws) {
+      if (ws.recordedRhrDays) syncBits.push('안정시 심박 기록 ' + ws.recordedRhrDays + '일');
+      if (ws.derivedRhrDays) syncBits.push('HR 파생 ' + ws.derivedRhrDays + '일');
+      syncBits.push(ws.hrvDays ? 'HRV ' + ws.hrvDays + '일' : 'HRV 없음(정상)');
+      if (ws.sleepDays) syncBits.push('수면 ' + ws.sleepDays + '일');
+      if (ws.stepsDays) syncBits.push('걸음 ' + ws.stepsDays + '일');
+    }
+    const lastLine = ws && ws.at
+      ? '마지막 동기화 ' + fmtSyncTime(ws.at) + ' · 최근 14일 중 ' + nDays + '일 수신'
+      : '아직 동기화한 적이 없어요';
+
+    let switchHtml = '';
+    const wdev = H.latestWatchDevice(S);
+    if (wdev && PulseCore.Baseline.normalizeSource(st.deviceSource) !== wdev) {
+      switchHtml = '<div class="watch-switch" id="watch-switch-suggest">' +
+        '<div class="tiny">워치 기록이 있어요. 기준 기기를 ' + esc(PulseCore.Baseline.deviceLabel(wdev)) + '로 바꾸면 워치 기준선으로 보여요 (7일 재보정).</div>' +
+        '<button type="button" class="btn btn-secondary" data-action="set-device" data-device="' + esc(wdev) + '" id="btn-watch-device">기준 기기를 ' + esc(PulseCore.Baseline.deviceLabel(wdev)) + '로 바꾸기</button>' +
+        '</div>';
+    }
+
+    const actions = '<div class="watch-actions">' +
+      '<button type="button" class="btn btn-primary" data-action="watch-connect" id="btn-watch-connect"' + (UI.watchBusy ? ' disabled' : '') + '>' + (nDays ? '지금 동기화' : '권한 요청하고 최근 14일 동기화') + '</button>' +
+      '<button type="button" class="btn btn-secondary" data-action="watch-open-settings" id="btn-watch-settings"' + (UI.watchBusy ? ' disabled' : '') + '>Health Connect 설정 열기</button>' +
+      '<button type="button" class="btn btn-ghost" data-action="watch-policy" id="btn-watch-policy"' + (UI.watchBusy ? ' disabled' : '') + '>개인정보 처리 안내</button>' +
+      (ws ? '<button type="button" class="btn btn-ghost" data-action="watch-disconnect" id="btn-watch-disconnect"' + (UI.watchBusy ? ' disabled' : '') + '>연결 해제</button>' : '') +
+      '</div>';
+
+    return '<section class="card set-card" id="watch-card">' +
+      '<div class="card-head"><h2>워치 연동 · Health Connect</h2><span class="chip ' + chipCls + '" id="watch-chip">' + esc(chip) + '</span></div>' +
+      '<div class="watch-status" id="watch-status"><div class="watch-stat-line" id="watch-last"><span>상태</span><b>' + esc(lastLine) + '</b></div>' +
+        (syncBits.length ? '<div class="tiny watch-sync-bits" id="watch-sync-bits">' + esc(syncBits.join(' · ')) + '</div>' : '') +
+        (ws && ws.noRhrDays ? '<div class="tiny watch-miss">안정시 심박(파생 포함)을 만들 수 없던 날 ' + esc(ws.noRhrDays) + '일</div>' : '') +
+        statusLines +
+      '</div>' +
+      switchHtml + actions + help + policy +
+    '</section>';
+  }
+
+  /* =========================================================
    * SETTINGS
    * ========================================================= */
   function renderSettings() {
     const el = $('#view-settings');
     const st = S.settings;
     const count = S.records.length;
-
-    const watchRow = function (name, desc) {
-      return '<div class="watch-row">' +
-        '<div class="watch-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20"><rect x="7" y="6" width="10" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 6V3.5h6V6M9 18v2.5h6V18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></div>' +
-        '<div class="watch-info"><div class="watch-name">' + esc(name) + '</div><div class="tiny">' + desc + '</div>' +
-        '<div class="tiny watch-when">본편 앱 전환 시 연결 예정</div></div>' +
-        '<span class="chip chip-soon">준비 중</span>' +
-        '</div>';
-    };
 
     el.innerHTML =
       '<div class="view-head"><h1>설정 · 확장 로드맵</h1><p class="view-sub">알림, 워치 연동 준비, 데이터 관리, 비의료 고지</p></div>' +
@@ -1311,12 +1481,7 @@
         '<p class="tiny set-note">' + esc(PulseCore.Baseline.HRV_METRIC_NOTE) + '</p>' +
       '</section>' +
 
-      '<section class="card set-card">' +
-        '<div class="card-head"><h2>워치 연동</h2><span class="chip chip-soon">준비 중</span></div>' +
-        watchRow('Android · Health Connect', '갤럭시워치 등에서 심박 · HRV · 수면을 자동으로 받아와요.') +
-        watchRow('Apple · HealthKit', '애플워치 · iPhone 건강 데이터를 자동으로 받아와요.') +
-        '<p class="tiny set-foot">현재는 웹 프로토타입 단계라 브라우저만으로는 백그라운드 자동 동기화가 안 돼요. 2단계 네이티브 앱 전환 시 $0인 기본 API로 연결할 예정이에요.</p>' +
-      '</section>' +
+      renderWatchCard() +
 
       '<section class="card set-card">' +
         '<div class="card-head"><h2>확장 모드 미리보기</h2><span class="chip chip-soon">준비 중</span></div>' +
@@ -1343,7 +1508,7 @@
         '<p class="tiny">심박 · HRV(간이 RMSSD 추정) 수치는 카메라 맥파를 바탕으로 한 참고용 추정치예요. 같은 자세로 같은 시간에 반복 측정해 추세로 봐 주세요. 2026년 식약처 「의료기기와 개인용 건강관리제품(웰니스) 판단기준」(지침서-0091-03, 2026-02-12 개정)의 비의료 웰니스 범위(맥박 · 수면 등 모니터링과 생활습관 가이드) 안에서 설계했어요.</p>' +
         '<p class="tiny">모든 기록은 이 기기의 브라우저(localStorage)에만 저장되며 외부로 전송되지 않아요. 영상은 저장하지도, 전송하지도 않아요.</p>' +
       '</section>' +
-      '<div class="about tiny">PulseNote v1.2.1 프로토타입 · 실측 보정(최종 품질·선두 워밍업 트림·토스트) · 측정 가이드 · {t, r} 로그 · 60초 모드 · 14일 기준선 온보딩 · 2026-12-31 · 오프라인 지원 PWA</div>';
+      '<div class="about tiny">PulseNote v1.3.0 프로토타입 · Android 워치 연동 MVP(Health Connect) · 실측 보정(최종 품질·선두 워밍업 트림·토스트) · 측정 가이드 · {t, r} 로그 · 60초 모드 · 14일 기준선 온보딩 · 2026-12-31 · 오프라인 지원 PWA</div>';
   }
 
   function setDeviceSource(id) {
@@ -1364,6 +1529,85 @@
     persist();
     renderSettings();
     toast(S.settings.reminderOn ? '아침 체크 알림을 켰어요' : '아침 체크 알림을 껐어요');
+  }
+
+  /* =========================================================
+   * v1.3 WATCH (Health Connect) — 동기화 동작
+   *   웹(PWA)에서는 window.Capacitor가 없어 HealthSync.isNative()가 false → 어떤 버튼도 플러그인을 부르지 않는다.
+   * ========================================================= */
+  function watchToastSummary(res) {
+    if (!res || !res.ok) return (res && res.message) || '워치 동기화에 실패했어요';
+    if (!res.received) return '새로 받은 워치 기록이 없어요';
+    const bits = ['워치 기록 ' + res.received + '일치를 불러왔어요'];
+    if (res.stats && res.stats.derivedRhrDays) bits.push('HR 파생 ' + res.stats.derivedRhrDays + '일');
+    bits.push(res.stats && res.stats.hrvDays ? 'HRV ' + res.stats.hrvDays + '일' : 'HRV 없음(정상)');
+    if (res.stats && res.stats.sleepDays) bits.push('수면 ' + res.stats.sleepDays + '일');
+    return bits.join(' · ');
+  }
+
+  async function refreshWatchStatus(force) {
+    const H = window.HealthSync;
+    if (!H || !H.isSupported()) { UI.watchChecked = true; return; }
+    if (UI.watchBusy) return;
+    if (UI.watchChecked && !force) return;
+    UI.watchChecked = true;
+    try {
+      UI.watchAvail = await H.isAvailable();
+      UI.watchPerm = UI.watchAvail.available ? await H.checkAuthorization() : null;
+    } catch (e) {
+      UI.watchAvail = { available: false, reason: 'check_failed' };
+    }
+    if (UI.tab === 'settings' || UI.tab === 'home') render();
+  }
+
+  async function watchSyncFlow(auto) {
+    const H = window.HealthSync;
+    if (!H || !H.isNative()) { toast('워치 연동은 Android 앱에서 사용 가능해요'); return; }
+    if (UI.watchBusy) return;
+    UI.watchBusy = true;
+    if (UI.tab === 'settings') renderSettings(); else if (UI.tab === 'home') renderHome();
+    let res;
+    try {
+      res = await H.connectAndSync(S, { today: Store.todayStr() });
+    } catch (e) {
+      res = { ok: false, code: 'exception', message: '워치 동기화 중 문제가 생겼어요' };
+    }
+    UI.watchBusy = false;
+    if (res && res.status) UI.watchPerm = res.status;
+    if (res && res.ok) {
+      persist();
+      UI.watchChecked = true;
+      render();
+      if (!auto) toast(watchToastSummary(res));
+      if (res.hrvSwitch) toast('HRV 지표가 바뀌어 새 지표 기준으로 다시 보정해요');
+    } else {
+      render();
+      if (!auto) toast(watchToastSummary(res));
+    }
+  }
+
+  async function watchOpenSettings() {
+    const H = window.HealthSync;
+    if (!H || !H.isNative()) return;
+    let ok = false;
+    try { ok = await H.openHealthConnectSettings(); } catch (e) { ok = false; }
+    toast(ok ? 'Health Connect 설정을 열었어요' : 'Health Connect 설정을 열 수 없어요');
+  }
+
+  async function watchShowPolicy() {
+    const H = window.HealthSync;
+    if (!H || !H.isNative()) return;
+    let ok = false;
+    try { ok = await H.showPrivacyPolicy(); } catch (e) { ok = false; }
+    if (!ok) toast('개인정보 처리 안내를 열 수 없어요');
+  }
+
+  function watchDisconnect() {
+    S.settings.watchSync = null;
+    UI.watchPerm = null;
+    persist();
+    renderSettings();
+    toast('연결 해제 · 남은 기록은 그대로 있고, 권한 철회는 Health Connect 설정에서 해요');
   }
 
   function exportJSON() {
@@ -1456,6 +1700,11 @@
       case 'rec-del-confirm': confirmDelete(t.dataset.id); break;
       case 'toggle-reminder': toggleReminder(); break;
       case 'set-device': setDeviceSource(t.dataset.device); break;
+      case 'watch-connect': watchSyncFlow(false); break;
+      case 'watch-sync': watchSyncFlow(false); break;
+      case 'watch-open-settings': watchOpenSettings(); break;
+      case 'watch-policy': watchShowPolicy(); break;
+      case 'watch-disconnect': watchDisconnect(); break;
       case 'export-json': exportJSON(); break;
       case 'restore-samples': doRestoreSamples(); break;
       case 'reset-all': UI.resetConfirm = true; renderSettings(); break;
@@ -1498,4 +1747,15 @@
    * Boot
    * ========================================================= */
   render();
+
+  /* v1.3 네이티브(Android APK)에서만: 권한 상태 확인 + 이미 연결한 적이 있으면 앱을 열 때 자동 동기화(Zero-Effort).
+     웹/PWA에서는 isSupported()가 false라 아무 것도 실행하지 않는다(콘솔 에러 0). */
+  if (window.HealthSync && window.HealthSync.isSupported()) {
+    refreshWatchStatus(false);
+    if (S.settings.watchSync) {
+      setTimeout(function () {
+        if (M.phase !== 'running') watchSyncFlow(true);
+      }, 600);
+    }
+  }
 })();

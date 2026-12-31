@@ -17,8 +17,17 @@
  *   PulseCore.Baseline { dailyLatest, baselineFromRecords, recomputeScores,
  *                        DEVICE_SOURCES, normalizeSource, recordSource, deviceLabel,
  *                        computePersonalBaseline, recalibrationBaseline, compareToBaseline,
- *                        RECALIBRATION_DAYS, HRV_METRIC_NOTE }
+ *                        RECALIBRATION_DAYS, HRV_METRIC_NOTE, UNKNOWN_SOURCE }
+ *   PulseCore.Watch    { buildDailyRecord, buildDailyRecords, summarizeRaw, deriveRestingHr,
+ *                        sleepCategory, mapOrigin, medianHrv, mergeDailyRecord,
+ *                        hrvMetricFor, isHrvMetricSwitch, isWatchRecord, deviceForPlatform }
  *   PulseCore.date     { addDays, parseDate, dateStr }
+ *
+ * v1.3.0 (Android 워치 연동 MVP):
+ *   · 알 수 없는 기기 소스를 phone_ppg로 조용히 떨어뜨리지 않는다(UNKNOWN_SOURCE 차단 — 기준선 오염 방지).
+ *   · 기기 소스에 garmin · health_connect(Android Health Connect 일반 버킷)를 정식 등록.
+ *   · HRV 지표(RMSSD/SDNN)는 절대 환산·혼용하지 않고 지표별로 분리한다.
+ *   · Health Connect / HealthKit 원시 샘플 → 일일 워치 레코드 매핑을 순수 함수로 제공(플러그인 호출은 UI/브리지 계층).
  *
  * 모든 수치는 비의료 웰니스 참고용 추정치입니다(필수 고지 문구는 설정 화면과 README 참조).
  */
@@ -357,7 +366,7 @@
   /* 이전 기록이 3일 미만일 때 쓰는 기본 기준선 */
   const FALLBACK_BASELINE = { bpm: 65, rmssd: 45 };
 
-  function sleepLabel(id) { return SLEEP_BY_ID[id] ? SLEEP_BY_ID[id].label : '보통'; }
+  function sleepLabel(id) { if (id == null) return '—'; return SLEEP_BY_ID[id] ? SLEEP_BY_ID[id].label : '보통'; }
 
   function statusFor(score) {
     if (score == null) return { id: 'none', label: '측정 전', hint: '아직 오늘 기록이 없어요' };
@@ -494,8 +503,12 @@
       score: null
     };
     if (prior.length >= 2) {
-      base.bpm = mean(prior.map(function (r) { return r.bpm; }));
-      base.rmssd = mean(prior.map(function (r) { return r.rmssd; }));
+      /* 워치 레코드에 HRV가 없으면 rmssd:null — 0으로 섞이지 않게 유효값만 평균한다 */
+      const bpms = prior.map(function (r) { return r.bpm; }).filter(function (v) { return isFiniteNum(v) && v > 0; });
+      const hrvs = prior.map(function (r) { return r.rmssd; }).filter(function (v) { return isFiniteNum(v) && v > 0; });
+      if (bpms.length) base.bpm = mean(bpms);
+      if (hrvs.length) base.rmssd = mean(hrvs);
+      base.rmssdN = hrvs.length;
       base.score = mean(prior.map(function (r) { return r.score; }));
     }
     return base;
@@ -532,11 +545,18 @@
     { id: 'galaxy_watch', label: '갤럭시워치', short: '갤럭시워치' },
     { id: 'apple_watch', label: '애플워치', short: '애플워치' },
     { id: 'oura_ring', label: '오우라 링', short: '오우라 링' },
+    { id: 'garmin', label: '가민 (Garmin)', short: '가민' },
+    { id: 'health_connect', label: 'Health Connect 기타 기기', short: 'Health Connect' },
     { id: 'manual', label: '수동 · 외부 측정기', short: '수동·외부 측정기' }
   ];
   const DEVICE_BY_ID = {};
   DEVICE_SOURCES.forEach(function (d) { DEVICE_BY_ID[d.id] = d; });
   const DEFAULT_SOURCE = 'phone_ppg';
+  /* 알 수 없는 기기 id — phone_ppg로 조용히 떨어뜨리지 않고 차단(기준선 오염 방지). */
+  const UNKNOWN_SOURCE = 'unknown';
+  const UNKNOWN_SOURCE_LABEL = '알 수 없는 기기';
+  /* 레거시 레코드(source만 있고 device 없음) 호환 — 폰 카메라·데모·샘플은 phone_ppg */
+  const LEGACY_SOURCE_DEVICE = { camera: 'phone_ppg', demo: 'phone_ppg', sample: 'phone_ppg' };
   const BASELINE_WINDOW_DAYS = 14;
   const BASELINE_MIN_SAMPLES = 3;
   const RECALIBRATION_DAYS = 7;
@@ -544,13 +564,29 @@
   const HRV_METRIC_NOTE = 'HRV는 지표에 따라 값이 달라요 — RMSSD와 SDNN을 섞지 않고 같은 기기·같은 지표끼리만 비교해요.';
 
   function isDeviceSource(s) { return typeof s === 'string' && Object.prototype.hasOwnProperty.call(DEVICE_BY_ID, s); }
+  /* 설정 UI 선택값용(잘못된 값 → 기본 phone_ppg). 레코드 기기 판별에는 쓰지 않는다 — recordSource 참고 */
   function normalizeSource(s) { return isDeviceSource(s) ? s : DEFAULT_SOURCE; }
-  function deviceLabel(s) { return DEVICE_BY_ID[normalizeSource(s)].label; }
+  function deviceLabel(s) {
+    if (s === UNKNOWN_SOURCE) return UNKNOWN_SOURCE_LABEL;
+    return DEVICE_BY_ID[normalizeSource(s)].label;
+  }
+  /*
+   * 레코드의 기기 소스 — 알 수 없는 device/source 문자열은 phone_ppg로 대체하지 않고 UNKNOWN_SOURCE로 차단한다
+   * (워치 origin 매핑 실패 값이 폰 PPG 기준선에 섞이는 사고 방지).
+   *   device가 유효 → 그 값 · device가 있는데 무효 → UNKNOWN_SOURCE
+   *   device 없음 → source가 유효하거나 레거시(camera/demo/sample)면 매핑, 그 외 무효 문자열은 UNKNOWN_SOURCE
+   *   device·source 둘 다 없음 → 레거시 기본 phone_ppg
+   */
   function recordSource(r) {
     if (!r) return DEFAULT_SOURCE;
     if (isDeviceSource(r.device)) return r.device;
+    if (r.device != null && r.device !== '') return UNKNOWN_SOURCE;
     if (isDeviceSource(r.source)) return r.source;
-    return DEFAULT_SOURCE;
+    if (typeof r.source === 'string' && Object.prototype.hasOwnProperty.call(LEGACY_SOURCE_DEVICE, r.source)) {
+      return LEGACY_SOURCE_DEVICE[r.source];
+    }
+    if (r.source == null || r.source === '') return DEFAULT_SOURCE;
+    return UNKNOWN_SOURCE;
   }
   function round1(v) { return Math.round(v * 10) / 10; }
   function isFiniteNum(v) { return typeof v === 'number' && isFinite(v); }
@@ -585,7 +621,8 @@
    */
   function computePersonalBaseline(records, source, options) {
     options = options || {};
-    const src = normalizeSource(source);
+    const src = isDeviceSource(source) ? source : UNKNOWN_SOURCE;
+    const validSrc = isDeviceSource(src);
     const windowDays = options.windowDays > 0 ? Math.floor(options.windowDays) : BASELINE_WINDOW_DAYS;
     const minSamples = options.minSamples > 0 ? Math.floor(options.minSamples) : BASELINE_MIN_SAMPLES;
     const hrvMetric = options.hrvMetric || HRV_DEFAULT_METRIC;
@@ -602,11 +639,14 @@
     const fromExclusive = addDays(today, -windowDays);
     const usable = [];
     let skippedUnstable = 0;
+    let skippedUnknown = 0;
     for (let i = 0; i < recs.length; i++) {
       const r = recs[i];
       if (!r || !r.date) continue;
       if (r.date > today || r.date <= fromExclusive) continue;
-      if (recordSource(r) !== src) continue;
+      const rSrc = recordSource(r);
+      if (rSrc === UNKNOWN_SOURCE) { skippedUnknown++; continue; }
+      if (!validSrc || rSrc !== src) continue;
       if (!isStable(r)) { skippedUnstable++; continue; }
       usable.push(r);
     }
@@ -622,7 +662,7 @@
     const state = n >= minSamples ? 'ready' : 'calibrating';
     return {
       source: src,
-      sourceLabel: DEVICE_BY_ID[src].label,
+      sourceLabel: deviceLabel(src),
       hrvMetric: hrvMetric,
       windowDays: windowDays,
       minSamples: minSamples,
@@ -632,6 +672,8 @@
       n: n,
       hrvN: hrvStats.n,
       skippedUnstable: skippedUnstable,
+      skippedUnknown: skippedUnknown,
+      invalidSource: !validSrc,
       bpm: bpmStats,
       hrv: hrvStats,
       state: state,
@@ -684,10 +726,23 @@
   function compareToBaseline(current, baseline, options) {
     options = options || {};
     current = current || {};
-    const curSrc = normalizeSource(current.device != null ? current.device : current.source);
     const curMetric = current.hrvMetric || HRV_DEFAULT_METRIC;
+    const rawCur = current.device != null ? current.device : current.source;
+    /* 알 수 없는 기기 — phone_ppg로 조용히 비교하지 않고 명시적으로 차단 */
+    if (rawCur != null && rawCur !== '' && !isDeviceSource(rawCur)) {
+      return {
+        source: UNKNOWN_SOURCE, sourceLabel: UNKNOWN_SOURCE_LABEL,
+        hrvMetric: curMetric,
+        status: 'unknown_device', badge: 'unknown_device',
+        label: UNKNOWN_SOURCE_LABEL,
+        calibrating: false, ready: false, progress: '0/3', remaining: 0,
+        deltaPct: null, hrvDeltaPct: null, bpm: null, hrv: null,
+        message: '기기 정보를 확인할 수 없어 기준선과 비교하지 않았어요.'
+      };
+    }
+    const curSrc = rawCur != null && rawCur !== '' ? rawCur : DEFAULT_SOURCE;
     const b = baseline || {};
-    const baseSrc = normalizeSource(b.source);
+    const baseSrc = isDeviceSource(b.source) ? b.source : UNKNOWN_SOURCE;
     const minSamples = b.minSamples > 0 ? b.minSamples : BASELINE_MIN_SAMPLES;
     const bpmThr = options.bpmThresholdPct > 0 ? options.bpmThresholdPct : 5;
     const hrvThr = options.hrvThresholdPct > 0 ? options.hrvThresholdPct : 15;
@@ -699,8 +754,8 @@
       const rMin = (rb && rb.minSamples) || minSamples;
       const rProg = Math.min(rn, rMin) + '/' + rMin;
       return {
-        source: curSrc, sourceLabel: DEVICE_BY_ID[curSrc].label,
-        previousSource: baseSrc, previousSourceLabel: DEVICE_BY_ID[baseSrc].label,
+        source: curSrc, sourceLabel: deviceLabel(curSrc),
+        previousSource: baseSrc, previousSourceLabel: deviceLabel(baseSrc),
         hrvMetric: curMetric,
         status: 'recalibrating', badge: 'recalibrating',
         label: '기기 변경 · 재보정 중 ' + rProg + '회',
@@ -719,7 +774,7 @@
     if (b.state !== 'ready') {
       const rem = Math.max(0, minSamples - (b.n || 0));
       return {
-        source: curSrc, sourceLabel: DEVICE_BY_ID[curSrc].label, hrvMetric: curMetric,
+        source: curSrc, sourceLabel: deviceLabel(curSrc), hrvMetric: curMetric,
         status: 'calibrating', badge: 'calibrating',
         label: '보정 중 ' + progress + '회',
         calibrating: true, ready: false, progress: progress, remaining: rem,
@@ -732,7 +787,7 @@
     if (bpmCmp.status && bpmCmp.status !== 'normal') status = bpmCmp.status;
     else if (hrvCmp.status && hrvCmp.status !== 'normal') status = hrvCmp.status;
     return {
-      source: curSrc, sourceLabel: DEVICE_BY_ID[curSrc].label, hrvMetric: curMetric,
+      source: curSrc, sourceLabel: deviceLabel(curSrc), hrvMetric: curMetric,
       status: status, badge: status,
       label: BADGE_LABEL[status],
       calibrating: false, ready: true, progress: progress, remaining: 0,
@@ -753,6 +808,8 @@
     RECALIBRATION_DAYS: RECALIBRATION_DAYS,
     HRV_DEFAULT_METRIC: HRV_DEFAULT_METRIC,
     HRV_METRIC_NOTE: HRV_METRIC_NOTE,
+    UNKNOWN_SOURCE: UNKNOWN_SOURCE,
+    UNKNOWN_SOURCE_LABEL: UNKNOWN_SOURCE_LABEL,
     isDeviceSource: isDeviceSource,
     normalizeSource: normalizeSource,
     recordSource: recordSource,
@@ -762,11 +819,430 @@
     compareToBaseline: compareToBaseline
   };
 
+  /* ======================================================================
+   * 5. 워치(Health Connect · HealthKit) 연동 — 순수 매핑·정규화 (v1.3.0)
+   *    플러그인 호출·비동기·저장소 접근은 UI/브리지 계층(js/health-sync.js)에 두고,
+   *    여기는 "원시 샘플 → PulseNote 일일 레코드" 변환만 담는다(브라우저·Node 단독 실행).
+   *    · HRV 지표: Android Health Connect = RMSSD, Apple HealthKit = SDNN — 절대 환산·혼용 금지
+   *    · 삼성헬스 → Health Connect 공식 매핑에는 HRV(RMSSD)·안정시 심박(RHR)이 빠져 있다.
+   *      그래서 RHR 기록이 없으면 일반 Heart Rate 시계열(수면 시간대 우선 · 하위 구간 중앙값)에서
+   *      derivedRestingHr를 자체 계산해 기준선에 넣는다(restingHrSource:'derived'). HRV가 없어도
+   *      레코드는 정상(rmssd:null · rmssdOk:false)이며 휴식심박·수면·걸음만으로 동작한다.
+   * ==================================================================== */
+  const WATCH_ORIGIN_DEVICE = {
+    'com.sec.android.app.shealth': 'galaxy_watch',
+    'com.garmin.android.apps.connectmobile': 'garmin',
+    'com.ouraring.oura': 'oura_ring'
+  };
+  const WATCH_PLATFORMS = ['health_connect', 'healthkit'];
+
+  /* Health Connect dataOrigin 패키지명 → PulseNote 기기 소스. 미지 패키지는 일반 health_connect 버킷(never phone_ppg) */
+  function mapOrigin(pkg) {
+    if (typeof pkg !== 'string') return null;
+    const p = pkg.trim();
+    if (!p) return null;
+    if (WATCH_ORIGIN_DEVICE[p]) return WATCH_ORIGIN_DEVICE[p];
+    if (/shealth/i.test(p)) return 'galaxy_watch';
+    if (/garmin/i.test(p)) return 'garmin';
+    if (/oura/i.test(p)) return 'oura_ring';
+    return 'health_connect';
+  }
+
+  /* HRV 지표 — 기기별로 고정한다(애플워치 SDNN, 그 외 RMSSD) */
+  function hrvMetricFor(device) {
+    return device === 'apple_watch' ? 'SDNN' : 'RMSSD';
+  }
+
+  function sleepCategory(minutes) {
+    if (!isFiniteNum(minutes) || minutes < 0) return null;
+    if (minutes < 360) return 'short';
+    if (minutes < 420) return 'ok';
+    return 'good';
+  }
+
+  /* HRV 샘플 중앙값(정수 ms). 샘플 0개 → { value:null, n:0 } */
+  function medianHrv(values) {
+    const valid = (values || []).filter(function (v) { return isFiniteNum(v) && v > 0 && v <= 600; });
+    if (!valid.length) return { value: null, n: 0 };
+    return { value: Math.round(median(valid)), n: valid.length };
+  }
+
+  /*
+   * 안정시 심박 파생(derivedRestingHr) — RHR 기록이 없는 기기(삼성헬스 등)용.
+   *   hrSamples: [{ bpm|value, ts|t }] · options: { sleepWindows:[{startTs,endTs}], minSamples?, lowFraction? }
+   *   ① 수면 시간대 샘플이 minSamples 이상 → 그 중 하위 lowFraction 구간의 중앙값 (안정 조건)
+   *   ② 아니면 그날 전체 HR 시계열의 하위 lowFraction 구간 중앙값
+   *   반환: { bpm, n, lowN, method: 'sleep_low_median'|'day_low_median'|null }
+   */
+  function deriveRestingHr(hrSamples, options) {
+    options = options || {};
+    const windows = Array.isArray(options.sleepWindows) ? options.sleepWindows : [];
+    const minSamples = options.minSamples > 0 ? Math.floor(options.minSamples) : 5;
+    const lowFraction = options.lowFraction > 0 ? options.lowFraction : 0.15;
+    const pts = [];
+    (hrSamples || []).forEach(function (s) {
+      if (!s) return;
+      const bpm = s.bpm != null ? s.bpm : (s.value != null ? s.value : s.beatsPerMinute);
+      let ts = s.ts != null ? s.ts : (s.t != null ? s.t : null);
+      if (ts == null && typeof s.startDate === 'string') ts = Date.parse(s.startDate);
+      if (isFiniteNum(bpm) && bpm >= 25 && bpm <= 220 && isFiniteNum(ts)) pts.push({ bpm: bpm, ts: ts });
+    });
+    function pick(pool, method) {
+      if (pool.length < minSamples) return null;
+      const sorted = pool.map(function (p) { return p.bpm; }).sort(function (a, b) { return a - b; });
+      const k = Math.max(1, Math.ceil(sorted.length * lowFraction));
+      return { bpm: Math.round(median(sorted.slice(0, k))), n: pool.length, lowN: k, method: method };
+    }
+    const sleepPts = windows.length
+      ? pts.filter(function (p) {
+          for (let i = 0; i < windows.length; i++) {
+            const w = windows[i];
+            if (w && p.ts >= w.startTs && p.ts <= w.endTs) return true;
+          }
+          return false;
+        })
+      : [];
+    const fromSleep = pick(sleepPts, 'sleep_low_median');
+    if (fromSleep) return fromSleep;
+    const fromDay = pick(pts, 'day_low_median');
+    if (fromDay) return fromDay;
+    return { bpm: null, n: pts.length, lowN: 0, method: null };
+  }
+
+  /* 원시 워치 요약 → PulseNote 일일 레코드 (또는 null + reason: 'ok'|'no_rhr'|'no_date'|'unknown_device') */
+  function buildDailyRecord(input) {
+    input = input || {};
+    const platform = input.platform === 'healthkit' ? 'healthkit' : 'health_connect';
+    const date = typeof input.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.date) ? input.date : null;
+    if (!date) return { record: null, reason: 'no_date' };
+    /* RHR(또는 HR 시계열 파생값)이 없으면 레코드 자체를 만들지 않는다 — bpm<=0은 안정 레코드가 아니다 */
+    const restingHr = isFiniteNum(input.restingHr) && input.restingHr > 0 ? input.restingHr : null;
+    if (restingHr == null) return { record: null, reason: 'no_rhr' };
+    const originPackages = (Array.isArray(input.originPackages) ? input.originPackages : []).filter(function (p) { return typeof p === 'string' && p; });
+    let device = input.device;
+    if (device != null && device !== '') {
+      if (!isDeviceSource(device)) return { record: null, reason: 'unknown_device' };
+    } else {
+      let mapped = null;
+      for (let i = 0; i < originPackages.length && !mapped; i++) mapped = mapOrigin(originPackages[i]);
+      device = mapped || (platform === 'healthkit' ? 'apple_watch' : 'health_connect');
+    }
+    const hrSrc = input.restingHrSource === 'derived' ? 'derived' : 'recorded';
+    const hrvMetric = input.hrvMetric === 'SDNN' || input.hrvMetric === 'RMSSD' ? input.hrvMetric : hrvMetricFor(device);
+    const hrv = medianHrv(input.hrvValues);
+    const sleepMinutes = isFiniteNum(input.sleepMinutes) && input.sleepMinutes >= 0 ? Math.round(input.sleepMinutes) : null;
+    const steps = isFiniteNum(input.steps) && input.steps >= 0 ? Math.round(input.steps) : null;
+    const anchorTs = isFiniteNum(input.anchorTs) ? input.anchorTs : Date.parse(date + 'T07:00:00+09:00');
+    const prefix = platform === 'healthkit' ? 'hk' : 'hc';
+    const record = {
+      id: prefix + '-' + date,
+      date: date,
+      ts: anchorTs,
+      bpm: Math.round(restingHr),
+      restingHrSource: hrSrc,
+      derivedRestingHr: hrSrc === 'derived' ? Math.round(restingHr) : null,
+      rmssd: hrv.value,
+      rmssdOk: hrv.value != null,
+      hrvMetric: hrvMetric,
+      hrvSampleCount: hrv.n,
+      hrvWindow: input.hrvWindow === 'overnight' ? 'overnight' : 'any',
+      sleep: sleepCategory(sleepMinutes),
+      sleepMinutes: sleepMinutes,
+      steps: steps,
+      tags: [],
+      memo: '',
+      source: platform,
+      device: device,
+      ok: true,
+      quality: 'watch',
+      beats: 0,
+      isSample: false,
+      dedupeKey: prefix + ':' + date,
+      provenance: {
+        platform: platform,
+        originPackages: originPackages.slice(),
+        restingHrSource: hrSrc,
+        restingHrMethod: input.restingHrMethod || (hrSrc === 'derived' ? 'day_low_median' : 'resting_hr_record'),
+        hrSampleCount: isFiniteNum(input.hrSampleCount) ? Math.max(0, Math.round(input.hrSampleCount)) : 0,
+        syncedAt: typeof input.syncedAt === 'string' ? input.syncedAt : null,
+        appVersion: typeof input.appVersion === 'string' ? input.appVersion : null
+      },
+      score: 0
+    };
+    return { record: record, reason: 'ok' };
+  }
+
+  /* 원시 샘플의 날짜 키 — 기기 로컬 시간대(분)만큼 이동해 UTC 달력으로 계산(러너 시간대 무관) */
+  function watchLocalDate(iso, offsetMinutes) {
+    const ms = Date.parse(iso);
+    if (!isFiniteNum(ms)) return null;
+    return new Date(ms + offsetMinutes * 60000).toISOString().slice(0, 10);
+  }
+  function watchLocalAnchor(date, hour, offsetMinutes) {
+    const p = date.split('-').map(Number);
+    return Date.UTC(p[0], p[1] - 1, p[2], hour == null ? 7 : hour, 0, 0, 0) - offsetMinutes * 60000;
+  }
+  function watchIsWatchSample(s) {
+    if (!s) return false;
+    if (s.deviceType === 'watch' || s.deviceType === 'fitnessBand' || s.deviceType === 'ring' || s.deviceType === 'chestStrap') return true;
+    const pkg = s.sourceId || '';
+    const dev = WATCH_ORIGIN_DEVICE[pkg] || mapOrigin(pkg);
+    return dev === 'galaxy_watch' || dev === 'garmin' || dev === 'oura_ring';
+  }
+  /* 수면 세션의 잠든 시간(분) — 단계가 있으면 asleep 계열(light/deep/rem/asleep)만 합산, 없으면 세션 길이 */
+  function watchAsleepMinutes(s) {
+    if (!s) return 0;
+    const stages = Array.isArray(s.stages) ? s.stages : [];
+    if (stages.length) {
+      let m = 0;
+      stages.forEach(function (st) {
+        if (!st) return;
+        const stg = st.stage;
+        const asleep = stg === 'asleep' || stg === 'light' || stg === 'deep' || stg === 'rem' || stg === 'sleeping';
+        if (!asleep) return;
+        const d = isFiniteNum(st.durationMinutes) ? st.durationMinutes : (Date.parse(st.endDate) - Date.parse(st.startDate)) / 60000;
+        if (isFiniteNum(d) && d > 0) m += d;
+      });
+      return m;
+    }
+    if (s.sleepState === 'awake' || s.sleepState === 'inBed') return 0;
+    return isFiniteNum(s.value) && s.value > 0 ? s.value : 0;
+  }
+
+  /*
+   * readSamples 원문(healthRate/restingHeartRate/heartRateVariability/sleep/steps 배열) → 일별 레코드 목록.
+   *   raw: { heartRate?:[], restingHeartRate?:[], heartRateVariability?:[], sleep?:[], steps?:[] }
+   *   options: { today:'YYYY-MM-DD'(기본: 오늘), days=14, utcOffsetMinutes(기본: 런타임 로컬), platform='health_connect', syncedAt, appVersion }
+   *   규칙: 같은 날에는 우선순위 출처 1곳만 채택(합산 금지 · 걸음은 출처별 최대 1곳).
+   *   반환: { records:[...], skipped:[{date,reason}], stats:{...} }
+   */
+  function buildDailyRecords(raw, options) {
+    options = options || {};
+    raw = raw || {};
+    const platform = options.platform === 'healthkit' ? 'healthkit' : 'health_connect';
+    const offset = isFiniteNum(options.utcOffsetMinutes) ? options.utcOffsetMinutes : -new Date().getTimezoneOffset();
+    const days = options.days > 0 ? Math.floor(options.days) : BASELINE_WINDOW_DAYS;
+    const todayLocal = watchLocalDate(new Date().toISOString(), offset) || dateStr(new Date());
+    const endDate = options.today || todayLocal;
+    const startDate = addDays(endDate, -(days - 1));
+    const inWindow = function (d) { return d && d >= startDate && d <= endDate; };
+
+    const hr = [];
+    (raw.heartRate || []).forEach(function (s) {
+      if (!s) return;
+      const ts = Date.parse(s.startDate != null ? s.startDate : s.endDate);
+      const d = watchLocalDate(s.startDate != null ? s.startDate : s.endDate, offset);
+      const bpm = isFiniteNum(s.value) ? s.value : (isFiniteNum(s.bpm) ? s.bpm : null);
+      if (!inWindow(d) || !isFiniteNum(ts) || !isFiniteNum(bpm)) return;
+      hr.push({ date: d, ts: ts, bpm: bpm, pkg: s.sourceId || s.sourceName || '', watch: watchIsWatchSample(s) });
+    });
+    const rhr = [];
+    (raw.restingHeartRate || []).forEach(function (s) {
+      if (!s) return;
+      const ts = Date.parse(s.startDate != null ? s.startDate : s.endDate);
+      const d = watchLocalDate(s.startDate != null ? s.startDate : s.endDate, offset);
+      const bpm = isFiniteNum(s.value) ? s.value : null;
+      if (!inWindow(d) || !isFiniteNum(ts) || !isFiniteNum(bpm) || bpm <= 0) return;
+      rhr.push({ date: d, ts: ts, bpm: bpm, pkg: s.sourceId || s.sourceName || '', watch: watchIsWatchSample(s) });
+    });
+    const hrvS = [];
+    (raw.heartRateVariability || []).forEach(function (s) {
+      if (!s) return;
+      const ts = Date.parse(s.startDate != null ? s.startDate : s.endDate);
+      const d = watchLocalDate(s.startDate != null ? s.startDate : s.endDate, offset);
+      const v = isFiniteNum(s.value) ? s.value : null;
+      if (!inWindow(d) || !isFiniteNum(ts) || !isFiniteNum(v) || v <= 0) return;
+      hrvS.push({ date: d, ts: ts, value: v, pkg: s.sourceId || s.sourceName || '', watch: watchIsWatchSample(s) });
+    });
+    const sleepS = [];
+    (raw.sleep || []).forEach(function (s) {
+      if (!s) return;
+      const endIso = s.endDate != null ? s.endDate : s.startDate;
+      const startTs = Date.parse(s.startDate);
+      const endTs = Date.parse(endIso);
+      const d = watchLocalDate(endIso, offset); // 기상일 귀속
+      if (!inWindow(d) || !isFiniteNum(endTs)) return;
+      const minutes = watchAsleepMinutes(s);
+      if (!(minutes > 0)) return;
+      sleepS.push({ date: d, startTs: isFiniteNum(startTs) ? startTs : endTs, endTs: endTs, minutes: minutes, pkg: s.sourceId || s.sourceName || '', watch: watchIsWatchSample(s) });
+    });
+    const stepsS = [];
+    (raw.steps || []).forEach(function (s) {
+      if (!s) return;
+      const iso = s.startDate != null ? s.startDate : s.endDate;
+      const d = watchLocalDate(iso, offset);
+      const count = isFiniteNum(s.value) ? s.value : null;
+      if (!inWindow(d) || !isFiniteNum(count) || count <= 0) return;
+      stepsS.push({ date: d, count: count, pkg: s.sourceId || s.sourceName || '', watch: watchIsWatchSample(s) });
+    });
+
+    const dates = [];
+    const seen = {};
+    [hr, rhr, hrvS, sleepS, stepsS].forEach(function (arr) {
+      arr.forEach(function (e) { if (!seen[e.date]) { seen[e.date] = 1; dates.push(e.date); } });
+    });
+    dates.sort();
+
+    const records = [];
+    const skipped = [];
+    const stats = { dates: dates.length, received: 0, recordedRhrDays: 0, derivedRhrDays: 0, hrvDays: 0, sleepDays: 0, stepsDays: 0, noRhrDays: 0, unknownDeviceDays: 0 };
+
+    dates.forEach(function (d) {
+      /* 그날의 우선 출처 1곳: 워치 샘플 → 샘플 수 많은 출처 → 패키지명 정렬 */
+      const scoreByPkg = {};
+      const addScore = function (pkg, watch) {
+        if (!scoreByPkg[pkg]) scoreByPkg[pkg] = { pkg: pkg, watch: !!watch, n: 0 };
+        if (watch) scoreByPkg[pkg].watch = true;
+        scoreByPkg[pkg].n++;
+      };
+      [hr, rhr, hrvS, sleepS].forEach(function (arr) {
+        arr.forEach(function (e) { if (e.date === d) addScore(e.pkg, e.watch); });
+      });
+      const pkgs = Object.keys(scoreByPkg).sort(function (a, b) {
+        const A = scoreByPkg[a], B = scoreByPkg[b];
+        if (A.watch !== B.watch) return A.watch ? -1 : 1;
+        if (A.n !== B.n) return B.n - A.n;
+        return a < b ? -1 : a > b ? 1 : 0;
+      });
+      const primaryPkg = pkgs.length ? pkgs[0] : '';
+      const onDate = function (arr) { return arr.filter(function (e) { return e.date === d; }); };
+      const byPkg = function (arr, pkg) { return arr.filter(function (e) { return e.date === d && (e.pkg === pkg || (!pkg && !e.pkg)); }); };
+
+      /* 수면 세션(주 출처 → 없으면 그날 세션 전체) — 기상 시각·수면 창은 파생 RHR·hrvWindow에 쓴다 */
+      let sleepToday = byPkg(sleepS, primaryPkg);
+      if (!sleepToday.length) sleepToday = onDate(sleepS);
+      const sleepMinutes = sleepToday.length ? Math.round(sleepToday.reduce(function (s, e) { return s + e.minutes; }, 0)) : null;
+      const windows = sleepToday.map(function (e) { return { startTs: e.startTs, endTs: e.endTs }; });
+      const latestSleepEnd = sleepToday.reduce(function (m, e) { return Math.max(m, e.endTs); }, -Infinity);
+
+      /* RHR: 직접 기록 우선, 없으면 HR 시계열 파생(derived) */
+      const rhrToday = byPkg(rhr, primaryPkg).sort(function (a, b) { return a.ts - b.ts; });
+      const hrToday = byPkg(hr, primaryPkg);
+      let restingHr = null, restingHrSource = 'recorded', restingHrMethod = 'resting_hr_record', derived = null;
+      let rhrTs = null;
+      if (rhrToday.length) {
+        const last = rhrToday[rhrToday.length - 1];
+        restingHr = last.bpm; rhrTs = last.ts;
+      } else if (hrToday.length) {
+        const der = deriveRestingHr(hrToday, { sleepWindows: windows });
+        if (der.bpm != null) {
+          restingHr = der.bpm; restingHrSource = 'derived'; restingHrMethod = der.method; derived = der.bpm;
+        }
+      }
+
+      /* HRV — 그날 샘플 중앙값, 수면 창 안 비율(>=50%)로 overnight 태그 */
+      const hrvToday = byPkg(hrvS, primaryPkg);
+      const hrvValues = hrvToday.map(function (e) { return e.value; });
+      const inSleep = windows.length ? hrvToday.filter(function (e) {
+        for (let i = 0; i < windows.length; i++) if (e.ts >= windows[i].startTs && e.ts <= windows[i].endTs) return true;
+        return false;
+      }).length : 0;
+      const hrvWindow = hrvToday.length && inSleep / hrvToday.length >= 0.5 ? 'overnight' : 'any';
+
+      /* 걸음 — 출처별 합산 후 최대 1곳만 채택(합산 금지) */
+      const stepByPkg = {};
+      stepsS.forEach(function (e) { if (e.date === d) stepByPkg[e.pkg] = (stepByPkg[e.pkg] || 0) + e.count; });
+      let steps = null;
+      Object.keys(stepByPkg).sort(function (a, b) { return stepByPkg[b] - stepByPkg[a] || (a < b ? -1 : 1); }).forEach(function (pkg) {
+        if (steps == null) steps = stepByPkg[pkg];
+      });
+
+      const anchorTs = isFiniteNum(latestSleepEnd) ? latestSleepEnd
+        : (rhrTs != null ? rhrTs : watchLocalAnchor(d, 7, offset));
+      const originPackages = Array.from(new Set(pkgs.concat(Object.keys(stepByPkg))));
+      const input = {
+        platform: platform, date: d, anchorTs: anchorTs, originPackages: originPackages,
+        restingHr: restingHr, restingHrSource: restingHrSource, restingHrMethod: restingHrMethod,
+        hrSampleCount: hrToday.length,
+        hrvValues: hrvValues, hrvMetric: hrvMetricFor(mapOrigin(primaryPkg) || (platform === 'healthkit' ? 'apple_watch' : 'health_connect')),
+        hrvWindow: hrvWindow, sleepMinutes: sleepMinutes, steps: steps,
+        syncedAt: options.syncedAt, appVersion: options.appVersion
+      };
+      if (primaryPkg) input.device = mapOrigin(primaryPkg) || (platform === 'healthkit' ? 'apple_watch' : 'health_connect');
+      else if (platform === 'healthkit') input.device = 'apple_watch';
+      else input.device = 'health_connect';
+      const built = buildDailyRecord(input);
+      if (!built.record) {
+        skipped.push({ date: d, reason: built.reason });
+        if (built.reason === 'no_rhr') stats.noRhrDays++;
+        else if (built.reason === 'unknown_device') stats.unknownDeviceDays++;
+        return;
+      }
+      stats.received++;
+      if (restingHrSource === 'derived') stats.derivedRhrDays++; else stats.recordedRhrDays++;
+      if (built.record.rmssdOk) stats.hrvDays++;
+      if (built.record.sleepMinutes != null) stats.sleepDays++;
+      if (built.record.steps != null) stats.stepsDays++;
+      records.push(built.record);
+    });
+
+    return { records: records, skipped: skipped, stats: stats };
+  }
+
+  /* 같은 날짜·플랫폼은 1건으로 upsert — 기존 사용자 입력(태그·메모·id) 보존 */
+  function mergeDailyRecord(records, rec) {
+    const list = Array.isArray(records) ? records.slice() : [];
+    if (!rec) return { records: list, action: 'none', record: null };
+    const key = rec.dedupeKey || rec.id || '';
+    let idx = -1;
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+      if (!r) continue;
+      if (key && ((r.dedupeKey && r.dedupeKey === key) || r.id === rec.id)) { idx = i; break; }
+      if (!key && r.date === rec.date && r.source === rec.source && r.device === rec.device) { idx = i; break; }
+    }
+    if (idx >= 0) {
+      const prev = list[idx];
+      const next = Object.assign({}, rec, {
+        id: prev.id || rec.id,
+        tags: Array.isArray(prev.tags) ? prev.tags.slice() : (rec.tags || []).slice(),
+        memo: typeof prev.memo === 'string' ? prev.memo : (rec.memo || ''),
+        score: prev.score || 0
+      });
+      list[idx] = next;
+      return { records: list, action: 'update', record: next };
+    }
+    list.push(rec);
+    list.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+    return { records: list, action: 'insert', record: rec };
+  }
+
+  /* 같은 기기에서 HRV 지표가 바뀌었는지(RMSSD ↔ SDNN) — 바뀌면 재보정 트리거 */
+  function isHrvMetricSwitch(prevRec, newRec) {
+    if (!prevRec || !newRec) return false;
+    if (recordSource(prevRec) !== recordSource(newRec)) return false;
+    if (prevRec.rmssdOk === false || prevRec.rmssd == null) return false;
+    const a = prevRec.hrvMetric || HRV_DEFAULT_METRIC;
+    const b = newRec.hrvMetric || HRV_DEFAULT_METRIC;
+    return a !== b;
+  }
+
+  function isWatchRecord(r) {
+    return !!r && r.isSample !== true && (r.source === 'health_connect' || r.source === 'healthkit' || r.quality === 'watch');
+  }
+
+  const Watch = {
+    PLATFORMS: WATCH_PLATFORMS,
+    ORIGIN_DEVICE: WATCH_ORIGIN_DEVICE,
+    buildDailyRecord: buildDailyRecord,
+    buildDailyRecords: buildDailyRecords,
+    deriveRestingHr: deriveRestingHr,
+    sleepCategory: sleepCategory,
+    mapOrigin: mapOrigin,
+    medianHrv: medianHrv,
+    mergeDailyRecord: mergeDailyRecord,
+    hrvMetricFor: hrvMetricFor,
+    isHrvMetricSwitch: isHrvMetricSwitch,
+    isWatchRecord: isWatchRecord,
+    asleepMinutes: watchAsleepMinutes
+  };
+
   root.PulseCore = {
-    version: '1.2.1',
+    version: '1.3.0',
     PPG: PPG,
     Engine: Engine,
     Baseline: Baseline,
+    Watch: Watch,
     date: { addDays: addDays, parseDate: parseDate, dateStr: dateStr }
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

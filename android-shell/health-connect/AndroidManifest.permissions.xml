@@ -1,0 +1,26 @@
+<!--
+  PulseNote 최소 권한 선언 스니펫 (참고용 — patch-android.mjs가 생성된 AndroidManifest.xml에 같은 내용을 반영한다)
+  · @capgo/capacitor-health 플러그인 매니페스트가 모든 READ_/WRITE_ health 권한을 병합하므로,
+    쓰지 않는 권한은 tools:node="remove"로 제거해야 한다(Play "불필요한 권한 제거" 요건).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
+    <uses-permission android:name="android.permission.health.READ_RESTING_HEART_RATE" />
+    <uses-permission android:name="android.permission.health.READ_HEART_RATE_VARIABILITY" />
+    <uses-permission android:name="android.permission.health.READ_SLEEP" />
+    <uses-permission android:name="android.permission.health.READ_STEPS" />
+
+    <!-- 2단계(백그라운드 워커)에서만 추가: READ_HEALTH_DATA_IN_BACKGROUND -->
+    <!-- 요청 안 함: READ_HEALTH_DATA_HISTORY(기본 조회 창 30일 > 14일 기준선), WRITE_* 전부 -->
+
+    <uses-permission android:name="android.permission.health.WRITE_HEART_RATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.health.WRITE_STEPS" tools:node="remove" />
+    <!-- 나머지 플러그인 기본 health 권한도 patch-android.mjs가 자동으로 tools:node="remove"로 정리한다 -->
+
+    <!-- Android 13 이하 Health Connect APK 감지용 (플러그인 매니페스트에 이미 선언됨) -->
+    <queries>
+        <package android:name="com.google.android.apps.healthdata" />
+    </queries>
+</manifest>
