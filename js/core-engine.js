@@ -62,8 +62,13 @@
    * 1. PPG 신호처리 (손가락 카메라 적색 채널 / 데모 파형 공용)
    *    입력: [{ t(ms), r, g, b }] 오름차순
    *    출력: { ok, bpm, rmssd, rmssdOk, beats, validIntervals, cv, acDc, dc, perf,
-   *            quality, qualityLabel, filtered, fs, rms, reason }
-   *    quality: check(손가락 위치 확인) / measuring(측정 중) / stable(안정) / unstable(신호 불안정 · 재측정 권장, ok=false)
+   *            quality, qualityLabel, trimmedHead, trimmedHeadMs, filtered, fs, rms, reason }
+   *    quality: check(손가락 위치 확인) / measuring(측정 중 — 실시간 전용) / stable(안정) / fair(양호) /
+   *             unstable(신호 불안정 · 재측정 권장, ok=false)
+   *    · opts.final=true(측정 완료 호출): 게이트는 통과했지만 변동계수가 큰 결과는 'measuring' 대신
+   *      최종 품질 'fair'(양호)로 확정한다. 실시간 호출(opts.final 없음)에서만 'measuring'을 쓴다.
+   *    · 선두 워밍업 프레임: 맨 앞에서 연속으로 r <= 1인 카메라 첫 프레임(실기기 4~6프레임)을
+   *      20샘플·최대 90프레임 한도 안에서 잘라내고 trimmedHead(프레임 수)·trimmedHeadMs로 남긴다.
    * ==================================================================== */
   function lpCoeffs(fs, fc, q) {
     const w0 = 2 * Math.PI * fc / fs, c = Math.cos(w0), alpha = Math.sin(w0) / (2 * q), a0 = 1 + alpha;
@@ -116,18 +121,37 @@
     return out;
   }
 
-  const QUALITY_LABEL = { check: '손가락 위치 확인', measuring: '측정 중', stable: '안정', unstable: '신호 불안정 · 재측정 권장' };
+  const QUALITY_LABEL = { check: '손가락 위치 확인', measuring: '측정 중', stable: '안정', fair: '양호', unstable: '신호 불안정 · 재측정 권장' };
+
+  /* 선두 워밍업 프레임(r <= 1) 트림 — 카메라 첫 프레임이 0으로 들어오는 구간을 안전하게 제거.
+     맨 앞에서 연속으로 r <= 1인 구간만, 남은 샘플 20개 · 최대 90프레임(30fps 기준 3초)까지 자른다. */
+  const WARMUP_TRIM_MAX_FRAMES = 90;
+  function trimWarmupHead(samples, maxFrames) {
+    if (!samples || !samples.length) return 0;
+    const cap = maxFrames > 0 ? Math.floor(maxFrames) : WARMUP_TRIM_MAX_FRAMES;
+    const limit = Math.min(cap, samples.length - 20);
+    let i = 0;
+    while (i < limit && samples[i] && samples[i].r <= 1) i++;
+    return i;
+  }
 
   function analyze(samples, opts) {
     opts = opts || {};
     const fs = opts.fs || 30;
     const windowMs = opts.windowMs || 14000;
+    const final = !!opts.final;
     const res = {
       ok: false, bpm: null, rmssd: null, rmssdOk: false, beats: 0, validIntervals: 0,
       cv: null, acDc: 0, dc: 0, perf: 0, quality: 'check', qualityLabel: QUALITY_LABEL.check,
-      filtered: null, fs: fs, rms: 0, reason: ''
+      trimmedHead: 0, trimmedHeadMs: 0, filtered: null, fs: fs, rms: 0, reason: ''
     };
     if (!samples || samples.length < 20) { res.reason = 'few_samples'; return res; }
+    const head = trimWarmupHead(samples, opts.maxTrimHead);
+    if (head > 0) {
+      res.trimmedHead = head;
+      res.trimmedHeadMs = Math.round((samples[head].t - samples[0].t) * 10) / 10;
+      samples = samples.slice(head);
+    }
     const t0 = samples[0].t;
     let t1 = samples[samples.length - 1].t;
     if (opts.endT != null) t1 = Math.min(t1, opts.endT);
@@ -241,7 +265,8 @@
       } else if (cvAll != null && cvAll < 0.14 && res.acDc > 0.0015 && res.validIntervals >= minValid) {
         res.quality = 'stable';
       } else {
-        res.quality = 'measuring';
+        /* 게이트 통과 · 비(非)안정: 실시간에는 '측정 중', 완료된 측정(final)에서는 최종 품질 '양호'로 확정 */
+        res.quality = final ? 'fair' : 'measuring';
       }
     } else {
       res.quality = 'check';
@@ -302,6 +327,7 @@
   const PPG = {
     analyze: analyze,
     generateDemo: generateDemo,
+    trimWarmupHead: trimWarmupHead,
     filtfilt: filtfilt,
     resample: resample,
     median: median,
@@ -737,7 +763,7 @@
   };
 
   root.PulseCore = {
-    version: 1.2,
+    version: '1.2.1',
     PPG: PPG,
     Engine: Engine,
     Baseline: Baseline,

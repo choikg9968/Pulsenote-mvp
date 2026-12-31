@@ -818,7 +818,7 @@
         '<button type="button" class="btn btn-ghost log-btn" data-action="save-log" id="btn-save-log">⬇ 측정 로그 저장 (JSON)</button>' +
         '<button type="button" class="btn btn-ghost log-btn log-copy" data-action="copy-log" id="btn-copy-log">복사</button>' +
       '</div>' +
-      '<p class="tiny log-note">최근 측정의 {t, r} 원시 샘플과 메타(기기명 · 목표 fps/초 · perf · 상태 · 사유)를 이 기기에서만 JSON으로 만들어요. 서버 전송 없음.</p>';
+      '<p class="tiny log-note">최근 측정의 {t, r} 원시 샘플과 메타(기기명 · 목표 fps/초 · perf · 상태 · 사유 · 선두 트림 프레임)를 이 기기에서만 JSON으로 만들어요. 서버 전송 없음.</p>';
     box.hidden = false;
   }
 
@@ -848,7 +848,7 @@
     return {
       meta: {
         app: 'PulseNote',
-        appVersion: '1.2',
+        appVersion: '1.2.1',
         createdAt: new Date().toISOString(),
         source: mode === 'demo' ? 'demo' : 'camera',
         deviceName: dn.name,
@@ -860,6 +860,8 @@
         durationMs: sec * 1000,
         sampleCount: samples.length,
         spanMs: samples.length ? Math.round(samples[samples.length - 1].t) : 0,
+        trimmedHead: (a && typeof a.trimmedHead === 'number') ? a.trimmedHead : 0,
+        trimmedHeadMs: (a && typeof a.trimmedHeadMs === 'number') ? a.trimmedHeadMs : 0,
         perf: (a && typeof a.perf === 'number') ? Math.round(a.perf * 100000) / 100000 : null,
         quality: a ? a.quality : 'check',
         qualityLabel: a ? (a.qualityLabel || PPG.QUALITY_LABEL[a.quality] || '') : '',
@@ -883,7 +885,7 @@
     return {
       app: 'PulseNote',
       kind: 'measure-raw-log',
-      version: '1.2',
+      version: '1.2.1',
       exportedAt: new Date().toISOString(),
       meta: M.lastLog.meta,
       samples: M.lastLog.samples
@@ -933,7 +935,7 @@
     stopTimers();
     stopStream();
 
-    const a = PPG.analyze(samples, { windowMs: totalMs, endT: totalMs });
+    const a = PPG.analyze(samples, { windowMs: totalMs, endT: totalMs, final: true });
     M.analysis = a;
     const ok = !!(a.ok && a.quality !== 'unstable' && a.validIntervals >= 3 && a.bpm);
     M.lastLog = buildLastLog(mode, samples, a, sec, ok);
@@ -948,7 +950,7 @@
         cv: a.cv,
         perf: typeof a.perf === 'number' ? a.perf : null,
         quality: a.quality,
-        qualityLabel: PPG.QUALITY_LABEL[a.quality],
+        qualityLabel: a.qualityLabel || PPG.QUALITY_LABEL[a.quality],
         source: mode === 'demo' ? 'demo' : 'camera',
         at: Date.now(),
         duration: sec
@@ -1041,7 +1043,7 @@
         '<button type="button" class="btn btn-ghost log-btn" data-action="save-log" id="btn-save-log">⬇ 측정 로그 저장 (JSON)</button>' +
         '<button type="button" class="btn btn-ghost log-btn log-copy" data-action="copy-log" id="btn-copy-log">복사</button>' +
       '</div>' +
-      '<p class="tiny log-note">최근 측정의 {t, r} 원시 샘플과 메타(기기명 · 목표 fps/초 · perf · 상태 · 사유)를 이 기기에서만 JSON으로 만들어요. 서버 전송 없음.</p>' +
+      '<p class="tiny log-note">최근 측정의 {t, r} 원시 샘플과 메타(기기명 · 목표 fps/초 · perf · 상태 · 사유 · 선두 트림 프레임)를 이 기기에서만 JSON으로 만들어요. 서버 전송 없음.</p>' +
       '<button type="button" class="btn btn-primary btn-lg" data-action="save-result" id="btn-save-result">오늘 기록에 저장</button>' +
       '<button type="button" class="btn btn-ghost btn-lg" data-action="measure-again">다시 측정</button>';
   }
@@ -1341,7 +1343,7 @@
         '<p class="tiny">심박 · HRV(간이 RMSSD 추정) 수치는 카메라 맥파를 바탕으로 한 참고용 추정치예요. 같은 자세로 같은 시간에 반복 측정해 추세로 봐 주세요. 2026년 식약처 「의료기기와 개인용 건강관리제품(웰니스) 판단기준」(지침서-0091-03, 2026-02-12 개정)의 비의료 웰니스 범위(맥박 · 수면 등 모니터링과 생활습관 가이드) 안에서 설계했어요.</p>' +
         '<p class="tiny">모든 기록은 이 기기의 브라우저(localStorage)에만 저장되며 외부로 전송되지 않아요. 영상은 저장하지도, 전송하지도 않아요.</p>' +
       '</section>' +
-      '<div class="about tiny">PulseNote v1.2 프로토타입 · 측정 가이드 · {t, r} 로그 · 60초 모드 · 14일 기준선 온보딩 · 2026-12-31 · 오프라인 지원 PWA</div>';
+      '<div class="about tiny">PulseNote v1.2.1 프로토타입 · 실측 보정(최종 품질·선두 워밍업 트림·토스트) · 측정 가이드 · {t, r} 로그 · 60초 모드 · 14일 기준선 온보딩 · 2026-12-31 · 오프라인 지원 PWA</div>';
   }
 
   function setDeviceSource(id) {
