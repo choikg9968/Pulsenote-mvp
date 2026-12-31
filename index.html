@@ -35,18 +35,31 @@
       <!-- 측정 -->
       <section class="view" id="view-measure" data-view="measure" aria-label="측정" hidden>
         <div class="view-head">
-          <h1>30초 체크</h1>
-          <p class="view-sub">손가락을 후면 카메라·플래시에 30초만 대고 있으면 돼요.</p>
+          <h1 id="measure-title">30초 체크</h1>
+          <p class="view-sub" id="measure-sub">손가락을 후면 카메라·플래시에 30초만 대고 있으면 돼요.</p>
         </div>
 
         <div id="m-idle">
-          <div class="card how-card">
-            <ol class="steps">
-              <li><span class="step-n">1</span><div><b>플래시를 켜고</b> 후면 카메라를 검지 손가락으로 부드럽게 덮어요.</div></li>
-              <li><span class="step-n">2</span><div><b>힘은 빼고</b> 손가락을 살짝만 대요. 화면에 맥파가 그려지면 잘 잡힌 거예요.</div></li>
-              <li><span class="step-n">3</span><div><b>30초 뒤</b> 심박과 HRV(간이 RMSSD 추정)가 계산돼요.</div></li>
-            </ol>
+          <div class="card how-card" id="measure-guide" aria-label="손가락 측정 가이드">
+            <div class="guide-head"><span class="eyebrow">손가락 가이드</span><span class="tiny">렌즈 + 플래시 덮는 법</span></div>
+            <ul class="guide-list">
+              <li class="guide-line" data-guide="position"><span class="guide-ico" aria-hidden="true">📍</span><div><b>위치</b> 검지 손가락으로 후면 <b>렌즈와 플래시를 함께</b> 빈틈없이 덮어요.</div></li>
+              <li class="guide-line" data-guide="pressure"><span class="guide-ico" aria-hidden="true">✋</span><div><b>압력</b> 세게 누르지 말고 <b>살짝</b>만 — 화면에 맥파가 그려지면 잘 잡힌 거예요.</div></li>
+              <li class="guide-line" data-guide="motion"><span class="guide-ico" aria-hidden="true">🤚</span><div><b>움직임</b> 손가락·팔을 <b>움직이지 말고</b> 화면을 보며 그대로 유지해요.</div></li>
+            </ul>
             <p class="tiny privacy-note">🔒 영상과 수치는 이 기기 밖으로 전송되지 않아요.</p>
+          </div>
+
+          <div class="card mode-card" id="measure-mode-card">
+            <div class="mode-head">
+              <span class="eyebrow">측정 모드</span>
+              <span class="tiny" id="measure-mode-note">30초 간이 · 기본</span>
+            </div>
+            <div class="seg seg-2 mode-seg" role="group" aria-label="측정 시간 모드">
+              <button class="seg-btn active" type="button" data-action="measure-seconds" data-seconds="30" aria-pressed="true">30초 (기본)</button>
+              <button class="seg-btn" type="button" data-action="measure-seconds" data-seconds="60" aria-pressed="false">60초 (HRV 권장)</button>
+            </div>
+            <p class="tiny mode-desc" id="measure-mode-desc">30초 간이 모드예요. 60초 (HRV 권장) 모드는 심박 간격 변동(간이 RMSSD 추정)을 더 길게 모아요.</p>
           </div>
 
           <button class="btn btn-primary btn-lg" data-action="start-camera" id="btn-start-camera" type="button">
@@ -59,8 +72,8 @@
             <div class="demo-title">카메라 없이 체험할까요?</div>
             <div class="tiny">내장 <b>데모 파형</b>으로 같은 계산 과정을 체험해요. 결과와 기록에는 <b>데모</b>라고 표시돼요.</div>
             <div class="seg seg-2" role="group" aria-label="데모 속도">
-              <button class="seg-btn active" type="button" data-action="demo-speed" data-speed="1" aria-pressed="true">정상 30초</button>
-              <button class="seg-btn" type="button" data-action="demo-speed" data-speed="10" aria-pressed="false">빠르게 3초</button>
+              <button class="seg-btn active" type="button" data-action="demo-speed" data-speed="1" aria-pressed="true" id="demo-speed-norm">정상 30초</button>
+              <button class="seg-btn" type="button" data-action="demo-speed" data-speed="10" aria-pressed="false" id="demo-speed-fast">빠르게 3초</button>
             </div>
             <button class="btn btn-secondary btn-lg" data-action="start-demo" id="btn-start-demo" type="button">
               <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M2 12h4l2.2-6 3.2 12 2.6-9 1.6 3H22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -81,6 +94,11 @@
             <video id="m-video" playsinline muted></video>
             <div class="video-hint">검지 손가락으로 렌즈와 플래시를 부드럽게 덮어 주세요</div>
           </div>
+          <ul class="live-guide" id="live-guide" aria-label="측정 중 손가락 3줄 가이드">
+            <li>📍 <b>위치</b> 렌즈 + 플래시를 함께 덮기</li>
+            <li>✋ <b>압력</b> 세게 누르지 말고 살짝</li>
+            <li>🤚 <b>움직임</b> 손가락·팔 고정</li>
+          </ul>
 
           <div class="countdown-row">
             <div class="count-num"><span id="m-count">30</span><small>초</small></div>

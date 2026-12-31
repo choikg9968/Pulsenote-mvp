@@ -40,7 +40,7 @@
       version: APP_VERSION,
       records: [],
       today: { date: todayStr(), tags: [], sleep: 'ok', memo: '' },
-      settings: { reminderOn: true, reminderTime: '08:00', deviceSource: 'phone_ppg', deviceChangedAt: null }
+      settings: { reminderOn: true, reminderTime: '08:00', deviceSource: 'phone_ppg', deviceChangedAt: null, measureSeconds: 30 }
     };
   }
 
@@ -67,6 +67,8 @@
       const B = global.PulseCore && global.PulseCore.Baseline;
       if (!B || !B.isDeviceSource(s.settings.deviceSource)) s.settings.deviceSource = 'phone_ppg';
       if (typeof s.settings.deviceChangedAt !== 'string') s.settings.deviceChangedAt = null;
+      /* v1.2 측정 모드 — 30초(기본) / 60초(HRV 권장). 기존 저장소(필드 없음)는 30초로 호환 */
+      if (s.settings.measureSeconds !== 60) s.settings.measureSeconds = 30;
       return s;
     } catch (e) {
       return null;
