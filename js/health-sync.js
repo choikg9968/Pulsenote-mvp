@@ -16,7 +16,7 @@
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '1.3.0';
+  const APP_VERSION = '1.3.1';
   const PLUGIN_NAME = 'Health';
   const MAX_PERMISSION_DAYS = 14;
 
@@ -152,6 +152,19 @@
     return out;
   }
 
+  /* 원시 샘플 건수 — "삼성 헬스 기록이 아직 없는 건지 / 조회·매핑 문제인지" 구분용 (값·날짜는 저장하지 않음) */
+  function rawCounts(raw) {
+    raw = raw || {};
+    const len = function (a) { return Array.isArray(a) ? a.length : 0; };
+    return {
+      heartRate: len(raw.heartRate),
+      restingHr: len(raw.restingHeartRate),
+      hrv: len(raw.heartRateVariability),
+      sleep: len(raw.sleep),
+      steps: len(raw.steps)
+    };
+  }
+
   function localDateStr(d, offsetMin) {
     return new Date(d.getTime() + offsetMin * 60000).toISOString().slice(0, 10);
   }
@@ -179,6 +192,7 @@
       errors.push.apply(errors, raw.__errors || []);
     }
 
+    const counts = rawCounts(raw);
     const syncedAt = now.toISOString();
     const built = W.buildDailyRecords(raw, {
       today: todayStr,
@@ -233,6 +247,7 @@
       updated: updated,
       skipped: built.skipped,
       stats: s,
+      counts: counts,
       errors: errors,
       hrvSwitch: hrvSwitch
     };
@@ -249,6 +264,7 @@
       stepsDays: s.stepsDays,
       noRhrDays: s.noRhrDays,
       hrvSwitch: hrvSwitch,
+      lastCounts: counts,
       errors: errors.slice(0, 8)
     };
     return summary;
@@ -328,6 +344,7 @@
     openHealthConnectSettings: openHealthConnectSettings,
     showPrivacyPolicy: showPrivacyPolicy,
     readRaw: readRaw,
+    rawCounts: rawCounts,
     sync: sync,
     connectAndSync: connectAndSync,
     lastSyncedAt: lastSyncedAt,

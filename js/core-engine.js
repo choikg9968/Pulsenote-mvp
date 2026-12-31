@@ -28,6 +28,9 @@
  *   · 기기 소스에 garmin · health_connect(Android Health Connect 일반 버킷)를 정식 등록.
  *   · HRV 지표(RMSSD/SDNN)는 절대 환산·혼용하지 않고 지표별로 분리한다.
  *   · Health Connect / HealthKit 원시 샘플 → 일일 워치 레코드 매핑을 순수 함수로 제공(플러그인 호출은 UI/브리지 계층).
+ * v1.3.1:
+ *   상단 상태바 겹침(safe-area) 수정 · 동기화 항목별 수신 건수(lastCounts) · 테스트 요약 복사.
+ *   코어 계산 로직 변화 없음.
  *
  * 모든 수치는 비의료 웰니스 참고용 추정치입니다(필수 고지 문구는 설정 화면과 README 참조).
  */
@@ -1238,7 +1241,7 @@
   };
 
   root.PulseCore = {
-    version: '1.3.0',
+    version: '1.3.1',
     PPG: PPG,
     Engine: Engine,
     Baseline: Baseline,

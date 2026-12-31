@@ -1,4 +1,4 @@
-# PulseNote Android 셸 (Capacitor 9 + Health Connect) — v1.3.0
+# PulseNote Android 셸 (Capacitor 9 + Health Connect) — v1.3.1
 
 루트의 정적 웹(PWA) 자산을 **그대로** `www/`로 복사해 Capacitor 9 Android 앱으로 감싸는 격리 폴더입니다.
 루트 정적 웹(`index.html`, `js/`, `css/`, `sw.js`, `manifest.webmanifest`)은 GitHub Pages 라이브 PWA로 그대로 남아 있고, 이 폴더가 있는 동안에도 웹 화면은 100% 동일하게 동작합니다(웹에서는 `window.Capacitor`가 없어 워치 연동 버튼이 동작하지 않고 "Android 앱에서 사용 가능" 안내만 보입니다).
@@ -12,7 +12,7 @@
 ```
 android-shell/
 ├── package.json                    # Capacitor 9.2.x + @capacitor/android + @capgo/capacitor-health
-├── capacitor.config.json           # appId com.pulsenote.app · webDir www
+├── capacitor.config.json           # appId com.pulsenote.app · webDir www · SystemBars(insetsHandling native · style DARK · initialViewportFitValueHint cover)
 ├── build-sync.mjs                  # 루트 웹 자산 → www/ 복사 (수정 없음)
 ├── patch-android.mjs               # npx cap add android 후 매니페스트를 최소 권한(읽기 5개)으로 패치
 ├── health-connect/
@@ -22,6 +22,15 @@ android-shell/
 ```
 
 `node_modules/`, `www/`, `android/`는 커밋하지 않습니다(빌드할 때마다 생성).
+
+## v1.3.1 엣지-투-엣지 상태바 여백 (실기기 겹침 수정)
+
+Capacitor 9는 Android 15+ 엣지-투-엣지에서 `MainActivity`의 `EdgeToEdge.enable(this)`(생성 템플릿)와 내장 `SystemBars` 플러그인으로 윈도 인셋을 처리합니다. `viewport-fit=cover` 메타가 있는 페이지 + WebView 140+에서는 인셋이 웹으로 넘어와 CSS `env(safe-area-inset-*)`가 실제 상태바·제스처바 높이가 됩니다.
+
+- `capacitor.config.json` → `plugins.SystemBars`: `insetsHandling: "native"`(기본값 유지 — 구형 WebView에서는 네이티브가 WebView를 직접 패딩), `style: "DARK"`(어두운 배경에 흰 상태바 아이콘), `initialViewportFitValueHint: "cover"`(첫 프레임부터 passthrough 계산).
+- `css/styles.css` → `.topbar` `padding-top: calc(14px + env(safe-area-inset-top, 0px))`, `.app` `padding-bottom: calc(70px + env(safe-area-inset-bottom, 0px))`, `.tabbar`/`.toast`/`.sheet`의 기존 `env(safe-area-inset-bottom, 0px)` 유지.
+- 웹 390px 브라우저에서는 `env(...)`가 0px이라 기존 레이아웃과 동일합니다.
+- `MainActivity.java`는 `npx cap add android`가 만드는 생성 파일(이미 `EdgeToEdge.enable(this)` 포함)이라 별도 패치하지 않습니다.
 
 ## 로컬 빌드 (APK 만들기)
 

@@ -63,7 +63,9 @@
     watchBusy: false,
     watchChecked: false,
     watchAvail: null,
-    watchPerm: null
+    watchPerm: null,
+    watchLastError: null,
+    reportFallback: null
   };
 
   const BAND = {
@@ -924,7 +926,7 @@
     return {
       meta: {
         app: 'PulseNote',
-        appVersion: '1.3.0',
+        appVersion: '1.3.1',
         createdAt: new Date().toISOString(),
         source: mode === 'demo' ? 'demo' : 'camera',
         deviceName: dn.name,
@@ -961,7 +963,7 @@
     return {
       app: 'PulseNote',
       kind: 'measure-raw-log',
-      version: '1.3.0',
+      version: '1.3.1',
       exportedAt: new Date().toISOString(),
       meta: M.lastLog.meta,
       samples: M.lastLog.samples
@@ -1356,6 +1358,25 @@
     '아래 “권한 요청하고 최근 14일 동기화”를 누르면 끝 — 다음부터는 앱을 열 때마다 자동으로 가져와요.'
   ];
 
+  /* v1.3.1 항목별 수신 건수 표시 — 심박 · 수면 · 걸음 · 안정심박 · HRV */
+  function countsText(c) {
+    c = c || {};
+    return '심박 ' + (c.heartRate || 0) + ' · 수면 ' + (c.sleep || 0) + ' · 걸음 ' + (c.steps || 0) +
+      ' · 안정심박 ' + (c.restingHr || 0) + ' · HRV ' + (c.hrv || 0);
+  }
+  function countsTotal(c) {
+    if (!c) return 0;
+    return (c.heartRate || 0) + (c.restingHr || 0) + (c.hrv || 0) + (c.sleep || 0) + (c.steps || 0);
+  }
+  function reportFallbackHtml() {
+    if (!UI.reportFallback) return '';
+    return '<div class="report-fallback" id="report-fallback">' +
+      '<div class="tiny">클립보드 복사가 막혀 있어요. 아래 텍스트를 길게 눌러 전체 선택해 복사해 주세요.</div>' +
+      '<textarea class="report-text" id="test-report-text" readonly rows="8" aria-label="테스트 요약 텍스트">' + esc(UI.reportFallback) + '</textarea>' +
+      '</div>';
+  }
+  const REPORT_BTN = '<button type="button" class="btn btn-secondary" data-action="copy-test-report" id="btn-test-report">테스트 요약 복사</button>';
+
   function renderWatchCard() {
     const H = window.HealthSync;
     const st = S.settings;
@@ -1380,6 +1401,7 @@
         '<div class="card-head"><h2>워치 연동 · Health Connect</h2><span class="chip chip-soon" id="watch-chip">Android 앱에서 사용 가능</span></div>' +
         watchRow('Android · Health Connect', '갤럭시워치4 → 삼성헬스 → Health Connect에서 심박 · 수면 · 걸음을 자동으로 받아와요.', '<span class="chip chip-soon">Android 앱에서 사용 가능</span>', '<div class="tiny watch-when">지금은 웹 버전이라 카메라 30초 체크만 동작해요</div>') +
         watchRow('Apple · HealthKit', '아이폰 앱(HealthKit)은 3단계 예정이에요.', '<span class="chip chip-soon">준비 중</span>', '') +
+        '<div class="watch-actions">' + REPORT_BTN + '</div>' + reportFallbackHtml() +
         help + policy +
       '</section>';
     }
@@ -1416,6 +1438,18 @@
       ? '마지막 동기화 ' + fmtSyncTime(ws.at) + ' · 최근 14일 중 ' + nDays + '일 수신'
       : '아직 동기화한 적이 없어요';
 
+    /* v1.3.1 항목별 수신 건수 — 0건이면 "삼성 헬스 기록 없음"인지 "조회 문제"인지 구분 */
+    const lc = ws && ws.lastCounts ? ws.lastCounts : null;
+    const countsHtml = lc
+      ? '<div class="tiny watch-counts" id="watch-counts">항목별 수신 건수(최근 14일) · ' + esc(countsText(lc)) + '</div>'
+      : '';
+    const zeroHtml = lc && countsTotal(lc) === 0
+      ? '<div class="tiny watch-empty" id="watch-empty-note">Health Connect에 아직 삼성 헬스 기록이 없어요. 워치 착용 후 삼성 헬스 새로고침 → 다시 동기화해 주세요.</div>'
+      : '';
+    const errHtml = ws && ws.errors && ws.errors.length
+      ? '<div class="tiny watch-miss" id="watch-errors">조회 오류 코드: ' + esc(ws.errors.join(' · ')) + '</div>'
+      : '';
+
     let switchHtml = '';
     const wdev = H.latestWatchDevice(S);
     if (wdev && PulseCore.Baseline.normalizeSource(st.deviceSource) !== wdev) {
@@ -1430,16 +1464,20 @@
       '<button type="button" class="btn btn-secondary" data-action="watch-open-settings" id="btn-watch-settings"' + (UI.watchBusy ? ' disabled' : '') + '>Health Connect 설정 열기</button>' +
       '<button type="button" class="btn btn-ghost" data-action="watch-policy" id="btn-watch-policy"' + (UI.watchBusy ? ' disabled' : '') + '>개인정보 처리 안내</button>' +
       (ws ? '<button type="button" class="btn btn-ghost" data-action="watch-disconnect" id="btn-watch-disconnect"' + (UI.watchBusy ? ' disabled' : '') + '>연결 해제</button>' : '') +
+      REPORT_BTN +
       '</div>';
 
     return '<section class="card set-card" id="watch-card">' +
       '<div class="card-head"><h2>워치 연동 · Health Connect</h2><span class="chip ' + chipCls + '" id="watch-chip">' + esc(chip) + '</span></div>' +
       '<div class="watch-status" id="watch-status"><div class="watch-stat-line" id="watch-last"><span>상태</span><b>' + esc(lastLine) + '</b></div>' +
         (syncBits.length ? '<div class="tiny watch-sync-bits" id="watch-sync-bits">' + esc(syncBits.join(' · ')) + '</div>' : '') +
+        countsHtml +
+        zeroHtml +
         (ws && ws.noRhrDays ? '<div class="tiny watch-miss">안정시 심박(파생 포함)을 만들 수 없던 날 ' + esc(ws.noRhrDays) + '일</div>' : '') +
+        errHtml +
         statusLines +
       '</div>' +
-      switchHtml + actions + help + policy +
+      switchHtml + actions + reportFallbackHtml() + help + policy +
     '</section>';
   }
 
@@ -1508,7 +1546,7 @@
         '<p class="tiny">심박 · HRV(간이 RMSSD 추정) 수치는 카메라 맥파를 바탕으로 한 참고용 추정치예요. 같은 자세로 같은 시간에 반복 측정해 추세로 봐 주세요. 2026년 식약처 「의료기기와 개인용 건강관리제품(웰니스) 판단기준」(지침서-0091-03, 2026-02-12 개정)의 비의료 웰니스 범위(맥박 · 수면 등 모니터링과 생활습관 가이드) 안에서 설계했어요.</p>' +
         '<p class="tiny">모든 기록은 이 기기의 브라우저(localStorage)에만 저장되며 외부로 전송되지 않아요. 영상은 저장하지도, 전송하지도 않아요.</p>' +
       '</section>' +
-      '<div class="about tiny">PulseNote v1.3.0 프로토타입 · Android 워치 연동 MVP(Health Connect) · 실측 보정(최종 품질·선두 워밍업 트림·토스트) · 측정 가이드 · {t, r} 로그 · 60초 모드 · 14일 기준선 온보딩 · 2026-12-31 · 오프라인 지원 PWA</div>';
+      '<div class="about tiny">PulseNote v1.3.1 프로토타입 · Android 워치 연동 MVP(Health Connect) · 상단 상태바 safe-area · 항목별 수신 건수 · 테스트 요약 복사 · 실측 보정(최종 품질·선두 워밍업 트림·토스트) · 측정 가이드 · {t, r} 로그 · 60초 모드 · 14일 기준선 온보딩 · 2026-12-31 · 오프라인 지원 PWA</div>';
   }
 
   function setDeviceSource(id) {
@@ -1537,7 +1575,11 @@
    * ========================================================= */
   function watchToastSummary(res) {
     if (!res || !res.ok) return (res && res.message) || '워치 동기화에 실패했어요';
-    if (!res.received) return '새로 받은 워치 기록이 없어요';
+    if (!res.received) {
+      return countsTotal(res.counts) === 0
+        ? '새로 받은 워치 기록이 없어요 — Health Connect에 삼성 헬스 기록이 아직 없어요'
+        : '새로 받은 워치 기록이 없어요';
+    }
     const bits = ['워치 기록 ' + res.received + '일치를 불러왔어요'];
     if (res.stats && res.stats.derivedRhrDays) bits.push('HR 파생 ' + res.stats.derivedRhrDays + '일');
     bits.push(res.stats && res.stats.hrvDays ? 'HRV ' + res.stats.hrvDays + '일' : 'HRV 없음(정상)');
@@ -1575,12 +1617,14 @@
     UI.watchBusy = false;
     if (res && res.status) UI.watchPerm = res.status;
     if (res && res.ok) {
+      UI.watchLastError = null;
       persist();
       UI.watchChecked = true;
       render();
       if (!auto) toast(watchToastSummary(res));
       if (res.hrvSwitch) toast('HRV 지표가 바뀌어 새 지표 기준으로 다시 보정해요');
     } else {
+      UI.watchLastError = (res && res.code) || 'failed';
       render();
       if (!auto) toast(watchToastSummary(res));
     }
@@ -1608,6 +1652,87 @@
     persist();
     renderSettings();
     toast('연결 해제 · 남은 기록은 그대로 있고, 권한 철회는 Health Connect 설정에서 해요');
+  }
+
+  /* =========================================================
+   * v1.3.1 테스트 요약 복사 (A안 · $0 · 서버 0)
+   *   개인 식별자·원시 날짜·건강 수치 없이 점검용 사실만 짧은 텍스트로 복사한다.
+   *   (버전 · 플랫폼 · 기준 기기 · watchSync 상태 · 항목별 수신 건수 · HR 파생 일수 · HRV 유무 · 총 기록 일수 · 에러 코드)
+   * ========================================================= */
+  function buildTestReport() {
+    const H = window.HealthSync;
+    const ws = S.settings.watchSync || null;
+    const counts = ws && ws.lastCounts ? ws.lastCounts : null;
+    const native = !!(H && H.isNative());
+    const auth = (UI.watchPerm && H && H.authorizedTypes)
+      ? (H.authorizedTypes(UI.watchPerm).length + '/' + H.READ_TYPES.length)
+      : 'unknown';
+    const watchDays = (H && H.watchDaysInRange) ? H.watchDaysInRange(S, 14, Store.todayStr()) : 0;
+    const errs = [];
+    if (ws && Array.isArray(ws.errors)) ws.errors.forEach(function (e) { errs.push(String(e)); });
+    if (UI.watchLastError) errs.push(String(UI.watchLastError));
+    if (UI.watchAvail && UI.watchAvail.available === false && UI.watchAvail.reason) errs.push('avail:' + UI.watchAvail.reason);
+    return [
+      'PulseNote v' + ((window.PulseCore && window.PulseCore.version) || '1.3.1') + ' 테스트 요약',
+      '플랫폼: ' + (native ? 'android-native' : 'web'),
+      '기준 기기: ' + PulseCore.Baseline.normalizeSource(S.settings.deviceSource),
+      '워치 연동: ' + (ws ? '동기화됨' : '연결 전') + ' (최근 14일 중 ' + watchDays + '일 수신)',
+      '항목별 수신: ' + (counts ? countsText(counts) : '없음'),
+      'HR 파생 일수: ' + (ws && ws.derivedRhrDays ? ws.derivedRhrDays : 0),
+      'HRV: ' + (ws && ws.hrvDays ? '있음' : '없음'),
+      '총 기록 일수: ' + S.records.length,
+      '권한 유형: ' + auth,
+      '에러 코드: ' + (errs.length ? errs.slice(0, 5).join(' · ') : '없음')
+    ].join('\n');
+  }
+
+  function fallbackCopyText(text) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-1000px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function copyTextToClipboard(text) {
+    return new Promise(function (resolve) {
+      let settled = false;
+      const finish = function (ok) { if (!settled) { settled = true; resolve(ok); } };
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(text).then(function () { finish(true); }, function () { finish(fallbackCopyText(text)); });
+          return;
+        }
+      } catch (e) { /* 아래 fallback */ }
+      finish(fallbackCopyText(text));
+    });
+  }
+
+  function copyTestReport() {
+    const text = buildTestReport();
+    copyTextToClipboard(text).then(function (ok) {
+      if (ok) {
+        UI.reportFallback = null;
+        if (UI.tab === 'settings') renderSettings();
+        toast('테스트 요약을 복사했어요');
+      } else {
+        UI.reportFallback = text;
+        if (UI.tab === 'settings') renderSettings();
+        toast('클립보드 복사가 막혀 있어요 — 화면의 텍스트를 길게 눌러 복사해 주세요');
+      }
+    });
   }
 
   function exportJSON() {
@@ -1705,6 +1830,7 @@
       case 'watch-open-settings': watchOpenSettings(); break;
       case 'watch-policy': watchShowPolicy(); break;
       case 'watch-disconnect': watchDisconnect(); break;
+      case 'copy-test-report': copyTestReport(); break;
       case 'export-json': exportJSON(); break;
       case 'restore-samples': doRestoreSamples(); break;
       case 'reset-all': UI.resetConfirm = true; renderSettings(); break;
