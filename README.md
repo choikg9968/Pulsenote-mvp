@@ -1,4 +1,4 @@
-# PulseNote — 오늘의 컨디션·회복 코치 (프로토타입 v1.3.2 — Android 워치 연동 MVP: Health Connect + 혈압 참고)
+# PulseNote — 오늘의 컨디션·회복 코치 (프로토타입 v1.3.3 — Android 워치 연동 MVP: Health Connect + 혈압 참고)
 
 > **"복잡한 숫자 20개 대신, 30초 체크 → 오늘 컨디션 점수 1개 + 오늘 바로 할 행동 1줄."**
 > v1.1: 신호 품질 게이트(저관류·불안정 차단)에 더해, **기기마다 달라도 같은 기기·같은 지표의 최근 14일 개인 평균 대비 변화율(%)**로 일관되게 추적합니다.
@@ -8,6 +8,7 @@
 > v1.3.0 (Android 워치 연동 MVP): `android-shell/`(Capacitor 9 + `@capgo/capacitor-health`)로 감싼 Android 앱에서 **Health Connect 읽기 전용 5권한**(심박 · 안정시 심박 · HRV(RMSSD) · 수면 · 걸음)으로 최근 14일을 자동 동기화합니다. 삼성헬스 → Health Connect에 HRV · 안정시 심박이 없어도 **일반 심박(HR) 시계열에서 안정시 심박을 파생(`restingHrSource:'derived'`)**하고, HRV가 비어 있는 것은 정상 케이스로 처리합니다. 웹(PWA)에서는 `window.Capacitor`가 없어 워치 카드가 "Android 앱에서 사용 가능" 안내만 보이고 기존 카메라 PPG 흐름은 그대로입니다. 캐시 `pulsenote-v7`.
 > v1.3.1 (실기기 피드백 수정): ① Android 엣지-투-엣지(Capacitor 9 SystemBars passthrough)에서 상단 상태바(`KT 14:29` 등)와 `.topbar` 로고·배지가 겹치던 문제를 `.topbar` `padding-top: calc(14px + env(safe-area-inset-top, 0px))` + `.app` 하단 `env(safe-area-inset-bottom, 0px)`로 고쳤고, `android-shell/capacitor.config.json`에 `SystemBars`(insetsHandling native · style DARK · initialViewportFitValueHint cover)를 명시했습니다. ② `health-sync.js`가 최근 14일 조회 결과 항목별 원시 샘플 건수(`counts: { heartRate, restingHr, hrv, sleep, steps }`)를 `settings.watchSync.lastCounts`에 저장하고, 설정 카드에 `항목별 수신 건수 · 심박 0 · 수면 0 · 걸음 0 · 안정심박 0 · HRV 0` 1줄과 전부 0건일 때 `"Health Connect에 아직 삼성 헬스 기록이 없어요. 워치 착용 후 삼성 헬스 새로고침 → 다시 동기화해 주세요."` 안내를 표시합니다. ③ 설정 카드에 `테스트 요약 복사` 버튼 1개(개인 식별자·원시 날짜·건강 수치 없이 버전·플랫폼·기준 기기·watchSync 상태·항목별 건수·HR 파생 일수·HRV 유무·총 기록 일수·에러 코드만 클립보드 복사, 실패 시 토스트 + 선택 가능한 텍스트 상자). 캐시 `pulsenote-v8`.
 > v1.3.2 (Health Connect 혈압 읽기 · 비의료 참고용): `@capgo/capacitor-health` 9.0.1의 혈압 데이터 타입 `bloodPressure`(샘플 필드 `systolic`/`diastolic` mmHg)를 읽기 전용으로 추가했습니다 — 권한 `android.permission.health.READ_BLOOD_PRESSURE` 1개만 늘려 **읽기 6개 · 쓰기 0**(기존 `WRITE_*` 미사용 권한은 계속 `tools:node="remove"`). 최근 14일 혈압 샘플을 하루 단위로 묶어 같은 날 여러 번이면 수축기·이완기 각각 중앙값·횟수(`bp:{systolic,diastolic,count}`)로 워치 일일 레코드에 저장하고 `mergeDailyRecord`가 보존합니다. 홈에는 `혈압 120/80 mmHg (참고)`(기록 없으면 `혈압 기록 없음`)와 내 최근 14일 평균 대비 차이만 표시하며, 설정 카드 항목별 수신 건수에 `혈압 N`·`읽기 권한 6개`로 갱신, `테스트 요약 복사`에는 `혈압` 건수만 넣고 실제 mmHg 값은 넣지 않습니다. 점수·기준선 계산에는 쓰지 않고 병명 표현·해석 없이 개인 기록 기반 참고 요약만 보여 줍니다. 캐시 `pulsenote-v9`.
+> v1.3.3 (홈 UX·오타 수정): ① 심박(안정시 심박)이 없어 `no_rhr`로 건너뛴 날에도 최근 14일 원시 수신 건수(`lastCounts`)에 걸음·수면·혈압이 있으면 홈 워치 카드에 받은 항목만(`걸음 14 · 심박 대기 중`) 표시합니다(점수·기준선 계산은 그대로). ② 권한을 허용했거나 동기화 이력·수신 건수가 있으면 홈 버튼 라벨을 `지금 동기화`로 바꾸고, 탭하면 `동기화 완료 · 심박 N · 수면 N · 걸음 N · 혈압 N` 항목별 수신 건수 토스트를 바로 띄웁니다. ③ `patch-android.mjs` 주석의 패키지명 오타(`zhealth` → `com.google.android.apps.healthdata`)와 권한 사유서 제목 오타(`읽는 데이터과` → `읽는 데이터와`)를 고쳤습니다. ④ 카메라 손가락 PPG(`getUserMedia` + 플래시/torch)가 APK에서 열리도록 `android.permission.CAMERA`와 `<uses-feature>`(camera · camera.flash, `required="false"`)를 `patch-android.mjs`·`AndroidManifest.permissions.xml`에 추가했습니다(중복 선언 없이 idempotent, 헬스 읽기 6개·쓰기 0 정책 그대로). 캐시 `pulsenote-v10`.
 
 모바일 우선(390×844) **웹/PWA 프로토타입 + Android 워치 연동 껍데기**입니다. 웹은 의존성 0(순수 HTML/CSS/JS), 서버 0, 비용 `$0`,
 모든 기록은 브라우저 `localStorage`에만 저장되며 **영상·생체 데이터를 외부로 전송하지 않습니다.**
@@ -62,7 +63,7 @@ prototype/
 │   └── app.js               # [UI 계층] 화면 렌더링 · 이벤트 · 카메라/데모 측정 세션 · 워치 연동 카드 (PulseCore 소비)
 ├── icons/                   # icon.svg + icon-192.png / icon-512.png (tests/make_icons.py로 생성)
 ├── manifest.webmanifest     # PWA 매니페스트 (standalone)
-├── sw.js                    # 오프라인 캐시 서비스 워커 (pulsenote-v9)
+├── sw.js                    # 오프라인 캐시 서비스 워커 (pulsenote-v10)
 ├── privacypolicy.html       # Health Connect 개인정보처리방침 (GitHub Pages 공개 URL · APK assets에도 복사)
 ├── android-shell/           # Capacitor 9 Android 껍데기 — package.json · capacitor.config.json · build-sync.mjs · patch-android.mjs · health-connect/ 권한 사유 템플릿 · README.md
 ├── tests/
@@ -177,12 +178,13 @@ prototype/
 
 ---
 
-## 7. 워치 연동 — v1.3.2 Android Health Connect MVP · 확장 포인트
+## 7. 워치 연동 — v1.3.3 Android Health Connect MVP · 확장 포인트
 
 ### 7.1 1단계 구현 범위 (완료 · 2026-12-31)
 
 - **네이티브 껍데기**: `android-shell/` (Capacitor 9.2 + `@capacitor/android` + `@capgo/capacitor-health` 9.0.1). 루트 정적 웹 자산은 `build-sync.mjs`로 `www/`에 그대로 복사하며 GitHub Pages PWA는 수정 없이 유지합니다.
-- **읽기 전용 최소 권한 6개** (쓰기 0 · 최근 14일 · Health Connect 기본 조회 한도 30일 이내): `READ_HEART_RATE` · `READ_RESTING_HEART_RATE` · `READ_HEART_RATE_VARIABILITY` · `READ_SLEEP` · `READ_STEPS` · `READ_BLOOD_PRESSURE`(v1.3.2). `patch-android.mjs`가 플러그인이 병합하는 나머지 health 권한(WRITE_* 포함)을 `tools:node="remove"`로 제거합니다.
+- **읽기 전용 최소 권한 6개** (쓰기 0 · 최근 14일 · Health Connect 기본 조회 한도 30일 이내): `READ_HEART_RATE` · `READ_RESTING_HEART_RATE` · `READ_HEART_RATE_VARIABILITY` · `READ_SLEEP` · `READ_STEPS` · `READ_BLOOD_PRESSURE`(v1.3.2).
+- **카메라 권한(v1.3.3)**: 손가락 PPG(`getUserMedia` + 플래시/torch)용 `android.permission.CAMERA`와 `<uses-feature android:name="android.hardware.camera" android:required="false" />` · `android.hardware.camera.flash`(`required="false"`)를 `patch-android.mjs`가 보장합니다(이미 있으면 다시 쓰지 않아 중복 선언 0 · idempotent · 카메라 없는 기기에서도 설치 가능). `patch-android.mjs`가 플러그인이 병합하는 나머지 health 권한(WRITE_* 포함)을 `tools:node="remove"`로 제거합니다.
 - **혈압은 비의료 참고용**: Health Connect 혈압 샘플(`systolic`/`diastolic` mmHg)을 `bloodPressure` 타입으로 읽어 하루 단위 `bp:{systolic, diastolic, count}`(같은 날 여러 번이면 각각 중앙값 · 유효 범위 수축기 60–250 · 이완기 30–150 · 수축기 > 이완기)로만 저장합니다. 점수·기준선 계산에는 넣지 않고, 홈에 `혈압 120/80 mmHg (참고)` · `내 최근 14일 평균 대비 ±N/±N (참고)`만 표시합니다(기록 없으면 `혈압 기록 없음`). `mergeDailyRecord`는 새 동기화에 혈압이 비어 있으면 이전 값을 보존합니다.
 - **삼성헬스 → Health Connect 공식 매핑에는 HRV(RMSSD) · 안정시 심박(RHR)이 없습니다.** 그래서 RHR 기록이 없으면 일반 심박(HR) 시계열에서 안정시 심박을 계산(`PulseCore.Watch.deriveRestingHr`: 수면 시간대 샘플 5개 이상이면 하위 15% 중앙값 `sleep_low_median`, 아니면 그날 하위 15% 중앙값 `day_low_median`)해 `restingHrSource: 'derived'`로 붙입니다. 직접 기록이 있으면 그 값을 우선합니다(`recorded`).
 - **HRV가 비어 있는 것은 정상**: `rmssd:null · rmssdOk:false`로 레코드를 만들고 휴식심박(파생 포함) · 수면 · 걸음만으로 14일 기준선 · 변화율 · 점수가 동작합니다.
@@ -229,6 +231,7 @@ python3 tests/verify.py          # 필요: Python playwright + Chromium (pip ins
 - 결과: **124/124 체크 통과** — 상세 수치·라벨·통과 내역은 `tests/verify-report.json` 참조
 - **GitHub Actions CI** (`.github/workflows/ci.yml`, 배포 저장소): `main` push / PR마다 Node.js 24에서 `node --check` 5개 파일 문법 검사 → `tests/ci_check.mjs`(PulseCore 단위 검증 + 금지 의료 문구·오인 표현 0건 스캔). 의존성 0, 10~20초 내 완료.
 - 검증 내용:
+  - **v1.3.3**: `tests/ci_check.mjs` **103/103** — 홈 워치 카드 원시 수신 표시(`걸음 14 · 심박 대기 중` — `no_rhr`로 레코드가 없어도 걸음·수면·혈압만 표시, 점수·기준선 동일) · 버튼 라벨 `지금 동기화`(권한 허용·동기화 이력·수신 건수) · 탭 시 `동기화 완료 · 심박 N · 수면 N · 걸음 N · 혈압 N` 토스트 · 오타 0건(`zhealth`·`데이터과` 제거) · `pulsenote-v10` · 버전 1.3.3. Playwright 390×844: 모의 네이티브 `걸음 14 · 심박 0 · 수면 0 · 혈압 0` 시나리오 + 기존 웹·혈압 시나리오 무회귀.
   - **v1.3.2**: `tests/ci_check.mjs` **92/92** — `READ_BLOOD_PRESSURE` 1개만 추가(읽기 6 · 쓰기 0, `WRITE_BLOOD_PRESSURE`는 `tools:node="remove"` 유지) · `bloodPressure` 타입 확인 · 하루 여러 번 측정 → 수축기/이완기 중앙값 · `bp:{systolic,diastolic,count}` 저장 · `mergeDailyRecord`가 혈압 보존 · 범위 밖 샘플 제외 · `bpText`/`bpContext` 참고 요약 · 모의 Health Connect 14일 시나리오(혈압 샘플 포함)에서 `lastCounts.bloodPressure` · `watchSync.bpDays` · 홈 `혈압 N/M mmHg (참고)` · 기록 없으면 `혈압 기록 없음` · 설정 카드 `혈압 N`·`읽기 권한 6개` · 테스트 요약에 혈압 건수만(실제 mmHg 수치 부재) · `pulsenote-v9` · 금지 의료 문구 0건(금지어 목록에 혈압 관련 금지 표현 추가). Playwright 390×844: 웹 무회귀 + 모의 네이티브 혈압 포함 14일 시나리오.
   - **v1.3.1**: `tests/ci_check.mjs` **74/74** — 상단 `.topbar` `padding-top: calc(14px + env(safe-area-inset-top, 0px))` · `.tabbar`/`.app` 하단 safe-area · `SystemBars` 설정(insetsHandling native · style DARK · viewport-fit cover) · 버전 1.3.1 · `health-sync.js` `rawCounts`(5종) · 동기화 후 `watchSync.lastCounts` 저장 · 전부 0건 동기화(ok true · received 0 · 다섯 항목 모두 0) · 설정 카드 `#watch-counts` 항목별 수신 건수 · 전부 0건 안내 1줄 · `테스트 요약 복사`(버전·플랫폼·기준 기기·watchSync·건수·HR 파생·HRV·기록 일수·에러 코드, 원시 날짜/수치 미포함) · 실패 시 `#report-fallback`. Playwright 390×844 스모크: 상태바 여백 시뮬레이션 · 0건 안내 · 복사 동작.
   - **v1.3.0 워치 연동**: `tests/ci_check.mjs` **62/62** — ① 미지 device(`smartphone_ppg`) → `unknown` 차단 · phone_ppg 기준선 안 썪임 · 비교 `unknown_device`, ② `garmin` · `health_connect` 기기 소스 등록, ③ RMSSD/SDNN 분리 · 지표 전환 감지, ④ `buildDailyRecord` 픽스처(RHR 52 · HRV [38,44,41]→41 · 수면 402→ok · 걸음 6842 · galaxy_watch), ⑤ `deriveRestingHr`(수면 창 우선 · 하위 15% 중앙값), ⑥ **삼성헬스 시나리오(HRV=0 · restingHR=0 · HR 시계열 + Sleep + Steps만, 14일)** → 전부 HR 파생 레코드 · HRV null 정상 · 기준선 ready · 점수 유한, ⑦ 모의 Health Connect 14일 동기화(read 5종 · write [] → 14일 머지 → recompute → watchSync · 재동기화 멱등 upsert · 태그 보존 · 오늘 수면 반영), ⑧ 웹 환경(no Capacitor)에서 `isNative/isSupported` false · 플러그인 호출 0 · 예외 0, ⑨ 권한 일부 허용 · 전부 거부 · 정책 문구 · 정적 배선. Playwright 390×844 웹 스모크: 콘솔 에러 0 · 워치 안내 카드 · 기존 카메라 데모 · 토스트 · 기준선 UI.
@@ -259,7 +262,7 @@ python3 tests/verify.py          # 필요: Python playwright + Chromium (pip ins
 - 손가락 위치 구분은 어림 규칙(어두움·포화·주기성·AC/DC)이라 주변광·누르는 힘·손 움직임에 민감합니다. 같은 자세·같은 시간대 반복 측정으로 추세를 보는 용도로만 설계했습니다.
 - 30Hz 카메라 프레임 기반 피크 시각 추정은 프레임 간격(≈33ms) 한계가 있어 RMSSD는 **간이 추정치**입니다(워치/링의 연속 측정보다 데이터가 얇음).
 - 아침 알림은 시간 저장만 되고 실제 알림 발송은 없습니다(브라우저 프로토타입 한계).
-- 워치 연동(Health Connect)은 Android 앱 껍데기(`android-shell/`)에서 구현했고, **실기기(갤럭시워치4 + 삼성헬스 → Health Connect → APK 설치) 동기화는 아직 미검증**입니다(v1.3.1은 실기기에서 본 상단 상태바 겹침·0건 안내·테스트 요약 복사를 반영했고, v1.3.2의 혈압 읽기(`READ_BLOOD_PRESSURE`)도 모의 플러그인으로만 검증했고, APK 재설치 후 확인이 필요합니다 — 삼성헬스가 혈압을 기록하는 경우에만 값이 들어오며, 손목형 워치 단독 측정 혈압은 기기에 따라 없을 수 있습니다). Apple HealthKit은 3단계 예정입니다.
+- 워치 연동(Health Connect)은 Android 앱 껍데기(`android-shell/`)에서 구현했고, **실기기(갤럭시워치4 + 삼성헬스 → Health Connect → APK 설치) 동기화는 아직 미검증**입니다(v1.3.1은 실기기에서 본 상단 상태바 겹침·0건 안내·테스트 요약 복사를 반영했고, v1.3.2의 혈압 읽기(`READ_BLOOD_PRESSURE`)와 v1.3.3의 홈 워치 카드(`걸음 14 · 심박 대기 중` · `지금 동기화` · 건수 토스트)도 모의 플러그인으로만 검증했고, APK 재설치 후 확인이 필요합니다 — 삼성헬스가 혈압을 기록하는 경우에만 값이 들어오며, 손목형 워치 단독 측정 혈압은 기기에 따라 없을 수 있습니다). Apple HealthKit은 3단계 예정입니다.
 - 계정·다기기 동기화·가족 공유는 없습니다(로컬 전용). 브라우저 저장소를 지우면 기록도 사라지므로 JSON 내보내기로 백업하세요.
 - 오프라인 캐시는 최초 1회 온라인 방문 후 서비스 워커가 활성화된 상태에서 동작합니다.
 

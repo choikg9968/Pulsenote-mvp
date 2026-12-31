@@ -1,5 +1,5 @@
 /*
- * PulseNote — 워치 연동 어댑터 (Health Connect · Capacitor 네이티브 전용, v1.3.0 → v1.3.2 혈압 추가)
+ * PulseNote — 워치 연동 어댑터 (Health Connect · Capacitor 네이티브 전용, v1.3.0 → v1.3.3 홈 UX·오타 수정)
  * ============================================================================
  * · 웹 브라우저/PWA에서는 아무 것도 하지 않는다(window.Capacitor 없음 → isNative() false).
  *   기존 카메라 30초 PPG 흐름은 100% 그대로 동작하고 콘솔 에러도 0이다.
@@ -18,7 +18,7 @@
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '1.3.2';
+  const APP_VERSION = '1.3.3';
   const PLUGIN_NAME = 'Health';
   const MAX_PERMISSION_DAYS = 14;
 

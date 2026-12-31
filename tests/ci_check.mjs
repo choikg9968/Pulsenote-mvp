@@ -31,6 +31,10 @@
  *    - mergeDailyRecord 혈압 보존 · 범위 밖 샘플 제외 · bpText/bpContext 참고 요약(금지 해석 표현 0)
  *    - 모의 Health Connect 14일(혈압 포함): lastCounts.bloodPressure · watchSync.bpDays · 설정 카드 `혈압 N` · 홈 `혈압 N/M mmHg (참고)`
  *    - 테스트 요약: 혈압 건수만 (실제 mmHg 수치 없음) · 패치 스크립트/매니페스트/사유서/개인정보처리방침 · pulsenote-v9
+ * 7) v1.3.3 홈 UX·오타 수정
+ *    - 심박 0·걸음 14만 수신(no_rhr 스킵)에서도 홈 워치 카드 rawOnlyText('걸음 14 · 심박 대기 중') · 점수·기준선 불변
+ *    - 버튼 라벨 watchConnected('지금 동기화') · 탭 시 '동기화 완료 · 심박 N · 수면 N · 걸음 N · 혈압 N' 토스트
+ *    - 오타 2건(zhealth→healthdata · 데이터과→데이터와) 0건 · pulsenote-v10 · 버전 1.3.3
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -431,17 +435,17 @@ check(
   null
 );
 check(
-  "sw.js 캐시 버전 pulsenote-v9 · 구버전 v8 없음 · health-sync.js·privacypolicy.html 캐시 목록 포함",
-  swSrc.includes("const CACHE = 'pulsenote-v9'") && !swSrc.includes("pulsenote-v8") &&
+  "sw.js 캐시 버전 pulsenote-v10 · 구버전 v9 없음 · health-sync.js·privacypolicy.html 캐시 목록 포함",
+  swSrc.includes("const CACHE = 'pulsenote-v10'") && !swSrc.includes("pulsenote-v9") &&
     swSrc.includes("'./js/health-sync.js'") && swSrc.includes("'./privacypolicy.html'"),
   null
 );
 check(
-  "v1.3.2 앱 배선: 완료 분석 final:true · 로그 메타 trimmedHead/trimmedHeadMs · appVersion/version 1.3.2 · about v1.3.2",
+  "v1.3.3 앱 배선: 완료 분석 final:true · 로그 메타 trimmedHead/trimmedHeadMs · appVersion/version 1.3.3 · about v1.3.3",
   appSrc.includes("{ windowMs: totalMs, endT: totalMs, final: true }") &&
     appSrc.includes("trimmedHead:") && appSrc.includes("trimmedHeadMs:") &&
-    appSrc.includes("appVersion: '1.3.2'") && appSrc.includes("version: '1.3.2'") &&
-    appSrc.includes("PulseNote v1.3.2"),
+    appSrc.includes("appVersion: '1.3.3'") && appSrc.includes("version: '1.3.3'") &&
+    appSrc.includes("PulseNote v1.3.3"),
   null
 );
 const toastBlock = (cssSrc.match(/\.toast\s*\{[^}]*\}/) || [""])[0];
@@ -885,9 +889,9 @@ check(
   cfgSrc.slice(0, 240)
 );
 check(
-  "v1.3.2 버전 범프: core-engine 1.3.2 · health-sync APP_VERSION 1.3.2 · sw 캐시 pulsenote-v9",
-  C.version === "1.3.2" && HS.VERSION === "1.3.2" && healthSrc2.includes("const APP_VERSION = '1.3.2'") &&
-    swSrc.includes("const CACHE = 'pulsenote-v9'") && !swSrc.includes("pulsenote-v8"),
+  "v1.3.3 버전 범프: core-engine 1.3.3 · health-sync APP_VERSION 1.3.3 · sw 캐시 pulsenote-v10",
+  C.version === "1.3.3" && HS.VERSION === "1.3.3" && healthSrc2.includes("const APP_VERSION = '1.3.3'") &&
+    swSrc.includes("const CACHE = 'pulsenote-v10'") && !swSrc.includes("pulsenote-v9"),
   { core: C.version }
 );
 check(
@@ -971,7 +975,7 @@ check(
   "v1.3.2 혈압 코어 API 등록: PulseCore.Watch.bpValidPair·summarizeBp·bpText·bpContext",
   typeof W.bpValidPair === "function" && typeof W.summarizeBp === "function" &&
     typeof W.bpText === "function" && typeof W.bpContext === "function" &&
-    C.version === "1.3.2" && HS.VERSION === "1.3.2",
+    C.version === "1.3.3" && HS.VERSION === "1.3.3",
   { core: C.version, hs: HS.VERSION }
 );
 check(
@@ -1174,18 +1178,18 @@ check(
   null
 );
 check(
-  "v1.3.2 테스트 요약: 혈압은 건수만(bloodPressure 카운트) · systolic/diastolic/mmHg/.bp 미참조 · 버전 1.3.2",
+  "v1.3.3 테스트 요약: 혈압은 건수만(bloodPressure 카운트) · systolic/diastolic/mmHg/.bp 미참조 · 버전 1.3.3",
   reportFn.includes("'항목별 수신: '") && reportFn.includes("countsText(counts)") &&
     !/systolic|diastolic|mmHg|\.bp\b|bloodPressure/.test(reportFn) &&
-    appSrc.includes("|| '1.3.2'"),
+    appSrc.includes("|| '1.3.3'"),
   null
 );
 check(
-  "v1.3.2 버전·버전표기: android-shell package.json 1.3.2 · package-lock 1.3.2 · README v1.3.2 · READ_BLOOD_PRESSURE 문서화",
-  pkgSrc.version === "1.3.2" && lockSrc.version === "1.3.2" && lockSrc.packages[""].version === "1.3.2" &&
-    srcMap["README.md"].includes("v1.3.2") && srcMap["README.md"].includes("READ_BLOOD_PRESSURE") &&
-    srcMap["README.md"].includes("pulsenote-v9") &&
-    read("android-shell/README.md").includes("v1.3.2") &&
+  "v1.3.3 버전·버전표기: android-shell package.json 1.3.3 · package-lock 1.3.3 · README v1.3.3 · READ_BLOOD_PRESSURE 문서화",
+  pkgSrc.version === "1.3.3" && lockSrc.version === "1.3.3" && lockSrc.packages[""].version === "1.3.3" &&
+    srcMap["README.md"].includes("v1.3.3") && srcMap["README.md"].includes("READ_BLOOD_PRESSURE") &&
+    srcMap["README.md"].includes("pulsenote-v10") &&
+    read("android-shell/README.md").includes("v1.3.3") &&
     srcMap["js/health-sync.js"].includes("'bloodPressure'"),
   { pkg: pkgSrc.version, lock: lockSrc.version }
 );
@@ -1195,6 +1199,117 @@ check(
     FORBIDDEN.includes("치료") && FORBIDDEN.includes("판정") &&
     Object.keys(forbiddenHits).length === 0,
   forbiddenHits
+);
+
+
+/* ======================================================================
+ * 9. v1.3.3 — 홈 UX(원시 수신 표시 · 지금 동기화 라벨 · 건수 토스트) · 오타 2건
+ * ==================================================================== */
+/* 모의: 걸음만 14건 수신(심박 0 · 수면 0 · 혈압 0 · 안정시 심박 없음) → no_rhr 14일 스킵 */
+const stepsOnlyRaw = { heartRate: [], restingHeartRate: [], heartRateVariability: [], sleep: [], steps: samRaw.steps, bloodPressure: [] };
+const stSteps = mkState();
+sandbox.Capacitor = { isNativePlatform: () => true, Plugins: { Health: hsMock } };
+const resSteps = await HS.sync(stSteps, { today: SAM_TODAY, now: "2026-12-31T08:00:00+09:00", utcOffsetMinutes: 540, raw: stepsOnlyRaw });
+sandbox.Capacitor = { isNativePlatform: () => true, Plugins: { Health: hsMock } };
+check(
+  "v1.3.3 걸음 14 · 심박 0 시나리오: no_rhr 14일 스킵(레코드 0) · lastCounts.steps 14 · 심박·수면·혈압 0 · watchSync.noRhrDays 14",
+  resSteps.ok === true && resSteps.received === 0 && resSteps.inserted === 0 && resSteps.updated === 0 &&
+    stSteps.records.length === 0 && resSteps.stats.noRhrDays === 14 &&
+    stSteps.settings.watchSync.lastCounts.steps === samRaw.steps.length &&
+    stSteps.settings.watchSync.lastCounts.heartRate === 0 && stSteps.settings.watchSync.lastCounts.sleep === 0 &&
+    stSteps.settings.watchSync.lastCounts.bloodPressure === 0 && stSteps.settings.watchSync.noRhrDays === 14,
+  { res: { ok: resSteps.ok, received: resSteps.received, stats: resSteps.stats }, lc: stSteps.settings.watchSync.lastCounts }
+);
+check(
+  "v1.3.3 원시 수신만 있는 동기화는 점수·기준선을 왜곡하지 않는다(레코드 0 유지 · 기준선 표본 0)",
+  stSteps.records.length === 0 && C.Baseline.computePersonalBaseline(stSteps.records, "health_connect", { today: SAM_TODAY }).n === 0,
+  stSteps.records.length
+);
+check(
+  "v1.3.3 rawCounts: 걸음만 14건 → { heartRate 0, restingHr 0, hrv 0, sleep 0, steps 14, bloodPressure 0 }",
+  JSON.stringify(HS.rawCounts(stepsOnlyRaw)) === JSON.stringify({ heartRate: 0, restingHr: 0, hrv: 0, sleep: 0, steps: samRaw.steps.length, bloodPressure: 0 }),
+  HS.rawCounts(stepsOnlyRaw)
+);
+const rawOnlyFnSrc = (appSrc.match(/function rawOnlyText\(c\) \{[\s\S]*?\n  \}/) || [""])[0];
+let rawOnlyFn = null;
+try { rawOnlyFn = vm.runInNewContext("(" + rawOnlyFnSrc + ")", {}); } catch (e) { rawOnlyFn = null; }
+check(
+  "v1.3.3 rawOnlyText: 걸음 14만 → '걸음 14 · 심박 대기 중' · 걸음+수면+혈압 → '걸음 14 · 수면 2 · 혈압 3 · 심박 대기 중' · 모두 0/null → ''",
+  typeof rawOnlyFn === "function" &&
+    rawOnlyFn({ heartRate: 0, restingHr: 0, hrv: 0, sleep: 0, steps: 14, bloodPressure: 0 }) === "걸음 14 · 심박 대기 중" &&
+    rawOnlyFn({ heartRate: 0, restingHr: 0, hrv: 0, sleep: 2, steps: 14, bloodPressure: 3 }) === "걸음 14 · 수면 2 · 혈압 3 · 심박 대기 중" &&
+    rawOnlyFn({ heartRate: 0, restingHr: 0, hrv: 0, sleep: 0, steps: 0, bloodPressure: 0 }) === "" &&
+    rawOnlyFn(null) === "",
+  rawOnlyFn ? rawOnlyFn({ sleep: 0, steps: 14, bloodPressure: 0 }) : null
+);
+check(
+  "v1.3.3 홈 워치 카드(app.js): nDays 0 + lastCounts 걸음·수면·혈압 → rawOnlyText 표시 · 없으면 '아직 받은 워치 기록이 없어요' · 버튼 지금 동기화/워치 연결하기",
+  appSrc.includes("const rawOnly = (!nDays && lc) ? rawOnlyText(lc) : '';") &&
+    appSrc.includes("rawOnly ? esc(rawOnly) : '아직 받은 워치 기록이 없어요'") &&
+    appSrc.includes("(connected ? '지금 동기화' : '워치 연결하기')") &&
+    appSrc.includes("bits.push('걸음 ' + c.steps)") && appSrc.includes("bits.push('수면 ' + c.sleep)") &&
+    appSrc.includes("bits.push('혈압 ' + c.bloodPressure)") && appSrc.includes("' · 심박 대기 중'"),
+  null
+);
+check(
+  "v1.3.3 워치 연결 판정 watchConnected: 권한 허용(authorizedTypes>0) · 동기화 이력(ws.at/lastCounts) · 수신 일수 · 설정 버튼 라벨도 동일",
+  appSrc.includes("function watchConnected(H)") && appSrc.includes("UI.watchPerm && H && H.authorizedTypes && H.authorizedTypes(UI.watchPerm).length > 0") &&
+    appSrc.includes("if (ws && (ws.at || countsTotal(ws.lastCounts) > 0)) return true;") &&
+    appSrc.includes("(watchConnected(H) ? '지금 동기화' : '권한 요청하고 최근 14일 동기화')"),
+  null
+);
+check(
+  "v1.3.3 토스트 watchToastSummary: '동기화 완료 · 심박 N · 수면 N · 걸음 N · 혈압 N' (res.counts) · '새로 받은 워치 기록이 없어요' 제거",
+  appSrc.includes("const bits = ['동기화 완료',") &&
+    appSrc.includes("'심박 ' + (c.heartRate || 0),") && appSrc.includes("'수면 ' + (c.sleep || 0),") &&
+    appSrc.includes("'걸음 ' + (c.steps || 0),") && appSrc.includes("'혈압 ' + (c.bloodPressure || 0)];") &&
+    !appSrc.includes("새로 받은 워치 기록이 없어요"),
+  null
+);
+/* README.md는 고친 오타를 변경 기록에 그대로 적으므로 스캔에서 제외하고, 코드·문서 원본만 검사한다 */
+const typoFiles = FILES.filter((f) => f !== "README.md").concat([
+  "android-shell/patch-android.mjs",
+  "android-shell/health-connect/AndroidManifest.permissions.xml",
+  "android-shell/health-connect/HealthConnectPermissionsRationale.md"
+]);
+const typoHits = typoFiles.filter((f) => /zhealth|데이터과/.test(read(f)));
+check(
+  "v1.3.3 오타 0건: 'zhealth'(→ com.google.android.apps.healthdata) · '데이터과'(→ 데이터와) 잔존 0 (README 변경 기록 제외)",
+  typoHits.length === 0,
+  typoHits
+);
+check(
+  "v1.3.3 오타 교정 확인: patch-android.mjs 'com.google.android.apps.healthdata' · 사유서 '## 읽는 데이터와 사용 사유'",
+  patchSrc.includes('com.google.android.apps.healthdata') && !patchSrc.includes("zhealth") &&
+    rationaleSrc.includes("## 읽는 데이터와 사용 사유") && !rationaleSrc.includes("데이터과"),
+  null
+);
+check(
+  "v1.3.3 카메라 PPG 권한: patch-android.mjs·AndroidManifest.permissions.xml에 CAMERA + uses-feature camera/camera.flash(required=false) · 각 1회(중복 0) · 헬스 읽기 6·쓰기 0 유지",
+  patchSrc.includes("android.permission.CAMERA") && patchSrc.includes("android.hardware.camera") &&
+    patchSrc.includes("android.hardware.camera.flash") && patchSrc.includes('android:required="false"') &&
+    patchSrc.includes("const CAMERA_PERMISSION = 'android.permission.CAMERA'") &&
+    (manifestSnippet.match(/android\.permission\.CAMERA/g) || []).length === 1 &&
+    (manifestSnippet.match(/uses-feature[^>]*android\.hardware\.camera"/g) || []).length === 1 &&
+    (manifestSnippet.match(/uses-feature[^>]*android\.hardware\.camera\.flash"/g) || []).length === 1 &&
+    !/CAMERA"[^>]*tools:node="remove"/.test(manifestSnippet) &&
+    snippetKeep.length === 6 && snippetKeep.every((p) => !/WRITE_/.test(p)) && keepReads.length === 6,
+  {
+    camSnippet: (manifestSnippet.match(/android\.permission\.CAMERA/g) || []).length,
+    feat: (manifestSnippet.match(/uses-feature/g) || []).length,
+    keep: snippetKeep.length
+  }
+);
+check(
+  "v1.3.3 버전 범프: core-engine 1.3.3 · health-sync 1.3.3 · sw pulsenote-v10 · app/about/fallback 1.3.3 · package·lock 1.3.3 · README v1.3.3",
+  C.version === "1.3.3" && HS.VERSION === "1.3.3" && healthSrc2.includes("const APP_VERSION = '1.3.3'") &&
+    swSrc.includes("const CACHE = 'pulsenote-v10'") && !swSrc.includes("pulsenote-v9") &&
+    appSrc.includes("appVersion: '1.3.3'") && appSrc.includes("version: '1.3.3'") &&
+    appSrc.includes("PulseNote v1.3.3") && appSrc.includes("|| '1.3.3'") &&
+    pkgSrc.version === "1.3.3" && lockSrc.version === "1.3.3" && lockSrc.packages[""].version === "1.3.3" &&
+    srcMap["README.md"].includes("v1.3.3") && srcMap["README.md"].includes("pulsenote-v10") &&
+    read("android-shell/README.md").includes("v1.3.3"),
+  { core: C.version, hs: HS.VERSION, pkg: pkgSrc.version }
 );
 
 /* ---------- 요약 ---------- */
