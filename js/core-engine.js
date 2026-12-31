@@ -19,7 +19,8 @@
  *                        computePersonalBaseline, recalibrationBaseline, compareToBaseline,
  *                        RECALIBRATION_DAYS, HRV_METRIC_NOTE, UNKNOWN_SOURCE }
  *   PulseCore.Watch    { buildDailyRecord, buildDailyRecords, summarizeRaw, deriveRestingHr,
- *                        sleepCategory, mapOrigin, medianHrv, mergeDailyRecord,
+ *                        sleepCategory, mapOrigin, medianHrv, mergeDailyRecord, bpValidPair,
+ *                        summarizeBp, bpText, bpContext,
  *                        hrvMetricFor, isHrvMetricSwitch, isWatchRecord, deviceForPlatform }
  *   PulseCore.date     { addDays, parseDate, dateStr }
  *
@@ -31,6 +32,10 @@
  * v1.3.1:
  *   상단 상태바 겹침(safe-area) 수정 · 동기화 항목별 수신 건수(lastCounts) · 테스트 요약 복사.
  *   코어 계산 로직 변화 없음.
+ * v1.3.2 (Health Connect 혈압 읽기 — 비의료 참고용):
+ *   · 워치 일일 레코드에 bp:{systolic,diastolic,count}|null 추가(같은 날 여러 번이면 각각 중앙값).
+ *   · 점수·기준선 계산에는 쓰지 않고, 개인 기록 기반 참고 표시(bpText·bpContext)에만 쓴다.
+ *   · 해석·병명 표현 없음 — 수치와 내 최근 14일 평균 대비 차이만 보여준다.
  *
  * 모든 수치는 비의료 웰니스 참고용 추정치입니다(필수 고지 문구는 설정 화면과 README 참조).
  */
@@ -871,6 +876,67 @@
   }
 
   /*
+   * 혈압 — 비의료 웰니스 참고용 (v1.3.2)
+   *   · 병명 추정·해석 없이, 그날 측정값(같은 날 여러 번이면 수축기·이완기 각각 중앙값)과
+   *     개인 기록(최근 14일) 평균 대비 차이만 보여준다.
+   *   · 유효 범위: 수축기 60–250 · 이완기 30–150 mmHg · 수축기 > 이완기 (범위 밖 샘플은 버린다)
+   */
+  function bpValidPair(systolic, diastolic) {
+    return isFiniteNum(systolic) && isFiniteNum(diastolic) &&
+      systolic >= 60 && systolic <= 250 && diastolic >= 30 && diastolic <= 150 && systolic > diastolic;
+  }
+  /* 같은 날 혈압 샘플들 → 수축기·이완기 각각 중앙값(정수) · count = 유효 측정 횟수 · 없으면 null */
+  function summarizeBp(values) {
+    const sys = [];
+    const dia = [];
+    (values || []).forEach(function (v) {
+      if (!v) return;
+      const s = isFiniteNum(v.systolic) ? v.systolic : (isFiniteNum(v.value) ? v.value : null);
+      const d = isFiniteNum(v.diastolic) ? v.diastolic : null;
+      if (!bpValidPair(s, d)) return;
+      sys.push(s); dia.push(d);
+    });
+    if (!sys.length) return null;
+    return { systolic: Math.round(median(sys)), diastolic: Math.round(median(dia)), count: sys.length };
+  }
+  /* 참고용 표시 문구 — '혈압 120/80 mmHg (참고)' · 기록이 없으면 '혈압 기록 없음' */
+  function bpText(bp) {
+    if (!bp || !bpValidPair(bp.systolic, bp.diastolic)) return '혈압 기록 없음';
+    return '혈압 ' + Math.round(bp.systolic) + '/' + Math.round(bp.diastolic) + ' mmHg (참고)';
+  }
+  /*
+   * 개인 기록 기반 참고 요약 — 최근 14일(오늘 포함) 혈압 평균과 오늘 값의 차이만 표시한다.
+   *   records: 전체 레코드 · today: 'YYYY-MM-DD' · bp: 오늘 bp(없으면 오늘 레코드의 bp)
+   *   반환: { avgSystolic, avgDiastolic, n, deltaSystolic, deltaDiastolic, text } | null
+   */
+  function bpContext(records, today, bp) {
+    const list = Array.isArray(records) ? records : [];
+    const end = typeof today === 'string' ? today : null;
+    if (!end) return null;
+    const from = addDays(end, -(BASELINE_WINDOW_DAYS - 1));
+    let cur = (bp && bpValidPair(bp.systolic, bp.diastolic)) ? bp : null;
+    const sys = [];
+    const dia = [];
+    list.forEach(function (r) {
+      if (!r || !r.bp || !bpValidPair(r.bp.systolic, r.bp.diastolic)) return;
+      if (r.date < from || r.date > end) return;
+      if (r.date === end && !cur) cur = r.bp;
+      sys.push(r.bp.systolic); dia.push(r.bp.diastolic);
+    });
+    if (!cur || !sys.length) return null;
+    const avgSystolic = Math.round(mean(sys));
+    const avgDiastolic = Math.round(mean(dia));
+    const deltaSystolic = Math.round(cur.systolic - avgSystolic);
+    const deltaDiastolic = Math.round(cur.diastolic - avgDiastolic);
+    const signed = function (n) { return (n > 0 ? '+' : n < 0 ? '−' : '±') + Math.abs(n); };
+    return {
+      avgSystolic: avgSystolic, avgDiastolic: avgDiastolic, n: sys.length,
+      deltaSystolic: deltaSystolic, deltaDiastolic: deltaDiastolic,
+      text: '내 최근 ' + BASELINE_WINDOW_DAYS + '일 평균 ' + avgSystolic + '/' + avgDiastolic + ' mmHg 대비 ' + signed(deltaSystolic) + '/' + signed(deltaDiastolic) + ' (참고)'
+    };
+  }
+
+  /*
    * 안정시 심박 파생(derivedRestingHr) — RHR 기록이 없는 기기(삼성헬스 등)용.
    *   hrSamples: [{ bpm|value, ts|t }] · options: { sleepWindows:[{startTs,endTs}], minSamples?, lowFraction? }
    *   ① 수면 시간대 샘플이 minSamples 이상 → 그 중 하위 lowFraction 구간의 중앙값 (안정 조건)
@@ -935,6 +1001,10 @@
     const hrv = medianHrv(input.hrvValues);
     const sleepMinutes = isFiniteNum(input.sleepMinutes) && input.sleepMinutes >= 0 ? Math.round(input.sleepMinutes) : null;
     const steps = isFiniteNum(input.steps) && input.steps >= 0 ? Math.round(input.steps) : null;
+    /* 혈압(참고용) — bp 객체 또는 bpValues 배열(같은 날 여러 번 → 중앙값). 없으면 null */
+    const bp = (input.bp && bpValidPair(input.bp.systolic, input.bp.diastolic))
+      ? { systolic: Math.round(input.bp.systolic), diastolic: Math.round(input.bp.diastolic), count: (isFiniteNum(input.bp.count) && input.bp.count > 0 ? Math.round(input.bp.count) : 1) }
+      : summarizeBp(input.bpValues);
     const anchorTs = isFiniteNum(input.anchorTs) ? input.anchorTs : Date.parse(date + 'T07:00:00+09:00');
     const prefix = platform === 'healthkit' ? 'hk' : 'hc';
     const record = {
@@ -952,6 +1022,7 @@
       sleep: sleepCategory(sleepMinutes),
       sleepMinutes: sleepMinutes,
       steps: steps,
+      bp: bp,
       tags: [],
       memo: '',
       source: platform,
@@ -1078,17 +1149,29 @@
       if (!inWindow(d) || !isFiniteNum(count) || count <= 0) return;
       stepsS.push({ date: d, count: count, pkg: s.sourceId || s.sourceName || '', watch: watchIsWatchSample(s) });
     });
+    /* 혈압 샘플 — 플러그인이 주는 systolic/diastolic(mmHg). 같은 날 여러 번이면 각각 중앙값으로 요약(참고용) */
+    const bpS = [];
+    (raw.bloodPressure || []).forEach(function (s) {
+      if (!s) return;
+      const iso = s.startDate != null ? s.startDate : s.endDate;
+      const d = watchLocalDate(iso, offset);
+      const sys = isFiniteNum(s.systolic) ? s.systolic : (isFiniteNum(s.value) ? s.value : null);
+      const dia = isFiniteNum(s.diastolic) ? s.diastolic : null;
+      if (!inWindow(d) || !bpValidPair(sys, dia)) return;
+      const ts = Date.parse(iso);
+      bpS.push({ date: d, ts: isFiniteNum(ts) ? ts : 0, systolic: sys, diastolic: dia, pkg: s.sourceId || s.sourceName || '', watch: watchIsWatchSample(s) });
+    });
 
     const dates = [];
     const seen = {};
-    [hr, rhr, hrvS, sleepS, stepsS].forEach(function (arr) {
+    [hr, rhr, hrvS, sleepS, stepsS, bpS].forEach(function (arr) {
       arr.forEach(function (e) { if (!seen[e.date]) { seen[e.date] = 1; dates.push(e.date); } });
     });
     dates.sort();
 
     const records = [];
     const skipped = [];
-    const stats = { dates: dates.length, received: 0, recordedRhrDays: 0, derivedRhrDays: 0, hrvDays: 0, sleepDays: 0, stepsDays: 0, noRhrDays: 0, unknownDeviceDays: 0 };
+    const stats = { dates: dates.length, received: 0, recordedRhrDays: 0, derivedRhrDays: 0, hrvDays: 0, sleepDays: 0, stepsDays: 0, bpDays: 0, noRhrDays: 0, unknownDeviceDays: 0 };
 
     dates.forEach(function (d) {
       /* 그날의 우선 출처 1곳: 워치 샘플 → 샘플 수 많은 출처 → 패키지명 정렬 */
@@ -1159,6 +1242,7 @@
         hrSampleCount: hrToday.length,
         hrvValues: hrvValues, hrvMetric: hrvMetricFor(mapOrigin(primaryPkg) || (platform === 'healthkit' ? 'apple_watch' : 'health_connect')),
         hrvWindow: hrvWindow, sleepMinutes: sleepMinutes, steps: steps,
+        bpValues: onDate(bpS),
         syncedAt: options.syncedAt, appVersion: options.appVersion
       };
       if (primaryPkg) input.device = mapOrigin(primaryPkg) || (platform === 'healthkit' ? 'apple_watch' : 'health_connect');
@@ -1176,6 +1260,7 @@
       if (built.record.rmssdOk) stats.hrvDays++;
       if (built.record.sleepMinutes != null) stats.sleepDays++;
       if (built.record.steps != null) stats.stepsDays++;
+      if (built.record.bp != null) stats.bpDays++;
       records.push(built.record);
     });
 
@@ -1202,6 +1287,8 @@
         memo: typeof prev.memo === 'string' ? prev.memo : (rec.memo || ''),
         score: prev.score || 0
       });
+      /* v1.3.2: 새 동기화에 혈압이 비어 있으면 이전에 받아 둔 혈압을 보존한다 */
+      if (next.bp == null && prev.bp != null) next.bp = prev.bp;
       list[idx] = next;
       return { records: list, action: 'update', record: next };
     }
@@ -1233,6 +1320,10 @@
     sleepCategory: sleepCategory,
     mapOrigin: mapOrigin,
     medianHrv: medianHrv,
+    bpValidPair: bpValidPair,
+    summarizeBp: summarizeBp,
+    bpText: bpText,
+    bpContext: bpContext,
     mergeDailyRecord: mergeDailyRecord,
     hrvMetricFor: hrvMetricFor,
     isHrvMetricSwitch: isHrvMetricSwitch,
@@ -1241,7 +1332,7 @@
   };
 
   root.PulseCore = {
-    version: '1.3.1',
+    version: '1.3.2',
     PPG: PPG,
     Engine: Engine,
     Baseline: Baseline,

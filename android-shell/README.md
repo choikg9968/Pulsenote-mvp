@@ -1,4 +1,4 @@
-# PulseNote Android 셸 (Capacitor 9 + Health Connect) — v1.3.1
+# PulseNote Android 셸 (Capacitor 9 + Health Connect) — v1.3.2
 
 루트의 정적 웹(PWA) 자산을 **그대로** `www/`로 복사해 Capacitor 9 Android 앱으로 감싸는 격리 폴더입니다.
 루트 정적 웹(`index.html`, `js/`, `css/`, `sw.js`, `manifest.webmanifest`)은 GitHub Pages 라이브 PWA로 그대로 남아 있고, 이 폴더가 있는 동안에도 웹 화면은 100% 동일하게 동작합니다(웹에서는 `window.Capacitor`가 없어 워치 연동 버튼이 동작하지 않고 "Android 앱에서 사용 가능" 안내만 보입니다).
@@ -14,7 +14,7 @@ android-shell/
 ├── package.json                    # Capacitor 9.2.x + @capacitor/android + @capgo/capacitor-health
 ├── capacitor.config.json           # appId com.pulsenote.app · webDir www · SystemBars(insetsHandling native · style DARK · initialViewportFitValueHint cover)
 ├── build-sync.mjs                  # 루트 웹 자산 → www/ 복사 (수정 없음)
-├── patch-android.mjs               # npx cap add android 후 매니페스트를 최소 권한(읽기 5개)으로 패치
+├── patch-android.mjs               # npx cap add android 후 매니페스트를 최소 권한(읽기 6개 · v1.3.2 혈압 추가)으로 패치
 ├── health-connect/
 │   ├── HealthConnectPermissionsRationale.md   # 권한 사용 사유 템플릿 (Play Health apps declaration · 앱 내 고지)
 │   └── AndroidManifest.permissions.xml        # 최소 권한 선언 스니펫(참고)
@@ -41,7 +41,7 @@ cd android-shell
 npm install                      # 또는 npm ci (package-lock.json이 있을 때)
 node build-sync.mjs              # 루트 웹 자산 → www/
 npx cap add android              # android/ 네이티브 프로젝트 생성 (최초 1회)
-node patch-android.mjs           # 매니페스트 최소 권한 패치(읽기 5개 유지 · WRITE/미사용 health 권한 제거)
+node patch-android.mjs           # 매니페스트 최소 권한 패치(읽기 6개 유지 · WRITE/미사용 health 권한 제거)
 npx cap sync android             # www/ → android/app/src/main/assets/public 복사 (privacypolicy.html 포함)
 cd android && ./gradlew assembleDebug
 # 결과: android/app/build/outputs/apk/debug/app-debug.apk
@@ -61,7 +61,7 @@ cd android && ./gradlew assembleDebug
 
 워크플로 요약: `ubuntu-latest` + Node 24 + JDK 21(Temurin) + `android-actions/setup-android` → `npm ci` → `node build-sync.mjs` → `npx cap add android` → `node patch-android.mjs` → `npx cap sync android` → `./gradlew assembleDebug` → APK 아티팩트 업로드. 1단계는 debug APK 사이드로드 POC입니다(같은 러너가 매번 새 debug 키로 서명하므로 업데이트 설치 시 앱을 지워야 할 수 있음 — 고정 keystore `assembleRelease` 서명은 2단계에서 `android/app/build.gradle` signingConfigs와 Secrets를 연결해 켭니다).
 
-검증 메모(2026-12-31, 이 샌드박스): `npm install` → `node build-sync.mjs` → `npx cap add android` → `node patch-android.mjs` (읽기 5개 유지 · 42개 제거 · 2회 실행 idempotent) → `npx cap sync android`까지 성공 확인(minSdk 26 · compileSdk 37, `privacypolicy.html` → `android/app/src/main/assets/public/`). `./gradlew assembleDebug`는 이 환경에 JDK·Android SDK가 없어 미실행 — GitHub Actions에서 확인합니다.
+검증 메모(2026-12-31, 이 샌드박스): `npm install` → `node build-sync.mjs` → `npx cap add android` → `node patch-android.mjs` (v1.3.1 기준 읽기 5개 유지 · 42개 제거 · 2회 실행 idempotent; v1.3.2에서 `READ_BLOOD_PRESSURE` 추가로 읽기 6개 · 제거 41개) → `npx cap sync android`까지 성공 확인(minSdk 26 · compileSdk 37, `privacypolicy.html` → `android/app/src/main/assets/public/`). `./gradlew assembleDebug`는 이 환경에 JDK·Android SDK가 없어 미실행 — GitHub Actions에서 확인합니다.
 
 ## 갤럭시워치4 → 삼성헬스 → Health Connect 연결 순서
 
@@ -70,7 +70,7 @@ cd android && ./gradlew assembleDebug
 1. 갤럭시워치4를 폰의 **Galaxy Wearable** 앱으로 페어링하고, **삼성헬스(Samsung Health)** 앱에서 워치를 연결합니다.
 2. 삼성헬스 앱 → 오른쪽 위 **⋮(더 보기)** → **설정** → **Health Connect**(또는 "연결된 서비스 · Health Connect")로 들어갑니다.
 3. **"Health Connect에 데이터 보내기"** 를 켜고, 항목(심박 · 수면 · 걸음)을 허용합니다.
-4. 폰 **설정 → Health Connect → 앱 권한 → PulseNote** 에서 **심박 · 안정시 심박 · HRV · 수면 · 걸음**을 허용합니다(앱의 "권한 요청하고 최근 14일 동기화" 버튼을 누르면 같은 권한 시트가 열립니다).
+4. 폰 **설정 → Health Connect → 앱 권한 → PulseNote** 에서 **심박 · 안정시 심박 · HRV · 수면 · 걸음 · 혈압**을 허용합니다(앱의 "권한 요청하고 최근 14일 동기화" 버튼을 누르면 같은 권한 시트가 열립니다).
 5. PulseNote 앱 → 설정 → **워치 연동 · Health Connect** → **권한 요청하고 최근 14일 동기화**.
 
 - Android 14 이상은 Health Connect가 OS에 내장되어 있습니다. Android 13 이하는 Play 스토어에서 **"Health Connect by Android"** 를 설치해야 합니다(`Health.isAvailable()`로 확인 후 안내).
@@ -82,7 +82,8 @@ cd android && ./gradlew assembleDebug
 
 그래서 이 앱은:
 
-- 최소 권한에 **`READ_HEART_RATE`** 를 반드시 포함합니다 — 읽기 권한 5개: `READ_HEART_RATE` · `READ_RESTING_HEART_RATE` · `READ_HEART_RATE_VARIABILITY` · `READ_SLEEP` · `READ_STEPS` (쓰기 0).
+- 최소 권한에 **`READ_HEART_RATE`** 를 반드시 포함합니다 — 읽기 권한 6개: `READ_HEART_RATE` · `READ_RESTING_HEART_RATE` · `READ_HEART_RATE_VARIABILITY` · `READ_SLEEP` · `READ_STEPS` · `READ_BLOOD_PRESSURE`(v1.3.2) (쓰기 0).
+- **혈압(v1.3.2)**: `@capgo/capacitor-health` 9.0.1의 `bloodPressure` 타입(샘플 `systolic`/`diastolic` mmHg)을 읽어 하루 단위 `bp:{systolic,diastolic,count}`(같은 날 여러 번이면 각각 중앙값)로만 저장합니다. 점수·기준선에는 넣지 않고 홈 참고 표시(`혈압 120/80 mmHg (참고)`)에만 씁니다.
 - 안정시 심박 기록이 없으면 **심박(HR) 시계열에서 안정시 심박을 직접 계산(파생, `restingHrSource: 'derived'`)** 합니다: 수면 시간대(수면 세션 구간) HR 샘플이 5개 이상이면 그중 하위 15%의 중앙값(`sleep_low_median`), 아니면 그날 전체 HR의 하위 15% 중앙값(`day_low_median`). 기록이 있으면 그 값을 우선 씁니다(`restingHrSource: 'recorded'`).
 - **HRV가 비어 있는 것은 정상 케이스**로 처리합니다(`rmssd: null`, `rmssdOk: false`). HRV 없이도 휴식심박(파생 포함) · 수면 · 걸음만으로 14일 개인 기준선과 변화율이 정상 동작하며, 콘솔 에러·크래시가 없습니다.
 - HRV가 들어오면 지표는 **Android = RMSSD, iPhone(HealthKit) = SDNN** 으로 고정 태깅하고 절대 환산·혼용하지 않습니다. 같은 기기에서 지표가 바뀌면 재보정 트리거(`hrvSwitch`)를 세웁니다.

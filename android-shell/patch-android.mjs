@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
  * `npx cap add android` 후 생성된 android/app/src/main/AndroidManifest.xml을 최소 권한으로 패치한다.
- *   · 읽기 5개(READ_HEART_RATE · READ_RESTING_HEART_RATE · READ_HEART_RATE_VARIABILITY · READ_SLEEP · READ_STEPS)만 남김
+ *   · 읽기 6개(READ_HEART_RATE · READ_RESTING_HEART_RATE · READ_HEART_RATE_VARIABILITY · READ_SLEEP · READ_STEPS · READ_BLOOD_PRESSURE)만 남김
  *   · @capgo/capacitor-health 플러그인 매니페스트가 병합하는 나머지 health 권한(WRITE_* 포함)은 tools:node="remove"로 제거
  *   · <queries><package android:name="com.google.android.apps.zhealth"...> 등 플러그인 선언은 그대로 둠
  * idempotent — 여러 번 실행해도 동일 결과.
@@ -20,7 +20,8 @@ const KEEP_READ = [
   'android.permission.health.READ_RESTING_HEART_RATE',
   'android.permission.health.READ_HEART_RATE_VARIABILITY',
   'android.permission.health.READ_SLEEP',
-  'android.permission.health.READ_STEPS'
+  'android.permission.health.READ_STEPS',
+  'android.permission.health.READ_BLOOD_PRESSURE'
 ];
 
 function main() {
@@ -43,6 +44,12 @@ function main() {
     xml = xml.replace(/<manifest\s([^>]*)>/, (m, attrs) => '<manifest ' + attrs.replace(/\s+$/, '') + ' xmlns:tools="http://schemas.android.com/tools">');
   }
 
+  /* v1.3.2: 유지 권한이 예전 실행에서 tools:node="remove"로 남아 있으면 그 줄을 지운다(READ_BLOOD_PRESSURE 승격) */
+  for (const p of KEEP_READ) {
+    const stale = new RegExp('\\n?[ \\t]*<uses-permission[^>]*android:name="' + p.replace(/\./g, '\\.') + '"[^>]*tools:node="remove"[^>]*/>');
+    xml = xml.replace(stale, '');
+  }
+
   const addLines = [];
   for (const p of KEEP_READ) {
     if (!new RegExp('android:name="' + p.replace(/\./g, '\\.') + '"(?![^>]*tools:node="remove")').test(xml)) {
@@ -55,7 +62,9 @@ function main() {
     }
   }
   if (addLines.length) {
-    const block = '\n    <!-- PulseNote 최소 권한 (읽기 5개만 · 쓰기/미사용 health 권한 제거) — patch-android.mjs -->\n' + addLines.join('\n') + '\n';
+    /* 예전 실행이 남긴 같은 주석은 지우고 새 블록 하나로 다시 쓴다 */
+    xml = xml.replace(/\n?[ \t]*<!-- PulseNote 최소 권한[^\n]*patch-android\.mjs -->/g, '');
+    const block = '\n    <!-- PulseNote 최소 권한 (읽기 6개만 · 쓰기/미사용 health 권한 제거) — patch-android.mjs -->\n' + addLines.join('\n') + '\n';
     xml = xml.replace(/<\/manifest>\s*$/, block + '</manifest>\n');
   }
   fs.writeFileSync(APP_MANIFEST, xml);

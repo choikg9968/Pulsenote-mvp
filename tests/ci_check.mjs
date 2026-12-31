@@ -26,6 +26,11 @@
  *    - 삼성헬스 시나리오(HRV=0, restingHR=0, HR 시계열+Sleep+Steps만 존재) → HR 파생 RHR로 14일 기준선 정상
  *    - js/health-sync.js: 웹 비활성 안전성(플러그인 호출 0) · 모의 Health Connect 14일 동기화 흐름
  *    - 정책 문구(건강관리/웰니스 개인 추적 전용 · 보험 인수·신용·고용 판단 미사용) · 권한 5개
+ * 6) v1.3.2 Health Connect 혈압 읽기(READ_BLOOD_PRESSURE) — 비의료 참고용
+ *    - 읽기 6권한(혈압 1개만 추가) · 쓰기 0 · bloodPressure 타입 확인 · 하루 여러 번 → 중앙값 · bp:{systolic,diastolic,count}
+ *    - mergeDailyRecord 혈압 보존 · 범위 밖 샘플 제외 · bpText/bpContext 참고 요약(금지 해석 표현 0)
+ *    - 모의 Health Connect 14일(혈압 포함): lastCounts.bloodPressure · watchSync.bpDays · 설정 카드 `혈압 N` · 홈 `혈압 N/M mmHg (참고)`
+ *    - 테스트 요약: 혈압 건수만 (실제 mmHg 수치 없음) · 패치 스크립트/매니페스트/사유서/개인정보처리방침 · pulsenote-v9
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -309,7 +314,7 @@ check(
  * 2. 정적 스캔 — 금지 의료 문구 · 임상 오인 표현 · 공식 명칭 · perf 배선
  * ==================================================================== */
 const NOTICE = "본 앱은 비의료 건강관리(웰니스) 참고용이며, 질병의 진단·치료·예방을 목적으로 하지 않습니다.";
-const FORBIDDEN = ["진단", "치료", "예방", "부정맥", "고혈압", "당뇨", "질환", "질병", "약물", "복용", "조절", "판정", "의심", "위험"];
+const FORBIDDEN = ["진단", "치료", "예방", "부정맥", "고혈압", "저혈압", "당뇨", "질환", "질병", "약물", "복용", "조절", "판정", "의심", "위험", "처방"];
 const FILES = ["index.html", "js/core-engine.js", "js/store.js", "js/health-sync.js", "js/charts.js", "js/app.js", "sw.js", "manifest.webmanifest", "privacypolicy.html", "README.md", "android-shell/README.md"];
 const srcMap = {};
 for (const f of FILES) srcMap[f] = read(f);
@@ -426,17 +431,17 @@ check(
   null
 );
 check(
-  "sw.js 캐시 버전 pulsenote-v8 · 구버전 v7 없음 · health-sync.js·privacypolicy.html 캐시 목록 포함",
-  swSrc.includes("const CACHE = 'pulsenote-v8'") && !swSrc.includes("pulsenote-v7") &&
+  "sw.js 캐시 버전 pulsenote-v9 · 구버전 v8 없음 · health-sync.js·privacypolicy.html 캐시 목록 포함",
+  swSrc.includes("const CACHE = 'pulsenote-v9'") && !swSrc.includes("pulsenote-v8") &&
     swSrc.includes("'./js/health-sync.js'") && swSrc.includes("'./privacypolicy.html'"),
   null
 );
 check(
-  "v1.3.1 앱 배선: 완료 분석 final:true · 로그 메타 trimmedHead/trimmedHeadMs · appVersion/version 1.3.1 · about v1.3.1",
+  "v1.3.2 앱 배선: 완료 분석 final:true · 로그 메타 trimmedHead/trimmedHeadMs · appVersion/version 1.3.2 · about v1.3.2",
   appSrc.includes("{ windowMs: totalMs, endT: totalMs, final: true }") &&
     appSrc.includes("trimmedHead:") && appSrc.includes("trimmedHeadMs:") &&
-    appSrc.includes("appVersion: '1.3.1'") && appSrc.includes("version: '1.3.1'") &&
-    appSrc.includes("PulseNote v1.3.1"),
+    appSrc.includes("appVersion: '1.3.2'") && appSrc.includes("version: '1.3.2'") &&
+    appSrc.includes("PulseNote v1.3.2"),
   null
 );
 const toastBlock = (cssSrc.match(/\.toast\s*\{[^}]*\}/) || [""])[0];
@@ -700,15 +705,16 @@ const healthSrc = read("js/health-sync.js");
 vm.runInContext(healthSrc, sandbox, { filename: "js/health-sync.js" });
 const HS = sandbox.HealthSync;
 check(
-  "v1.3 health-sync.js 로드: 읽기 권한 5개(READ_HEART_RATE 포함) · 쓰기 0 · read 타입에 heartRate 포함 · 서버 호출 0",
+  "v1.3.2 health-sync.js 로드: 읽기 권한 6개(READ_HEART_RATE·READ_BLOOD_PRESSURE 포함) · 쓰기 0 · read 타입에 bloodPressure 포함 · 서버 호출 0",
   !!HS && JSON.stringify(HS.PERMISSIONS) === JSON.stringify([
       "android.permission.health.READ_HEART_RATE",
       "android.permission.health.READ_RESTING_HEART_RATE",
       "android.permission.health.READ_HEART_RATE_VARIABILITY",
       "android.permission.health.READ_SLEEP",
-      "android.permission.health.READ_STEPS"
+      "android.permission.health.READ_STEPS",
+      "android.permission.health.READ_BLOOD_PRESSURE"
     ]) &&
-    JSON.stringify(HS.READ_TYPES) === JSON.stringify(["heartRate", "restingHeartRate", "heartRateVariability", "sleep", "steps"]) &&
+    JSON.stringify(HS.READ_TYPES) === JSON.stringify(["heartRate", "restingHeartRate", "heartRateVariability", "sleep", "steps", "bloodPressure"]) &&
     Array.isArray(HS.WRITE_TYPES) && HS.WRITE_TYPES.length === 0 &&
     healthSrc.includes("write: WRITE_TYPES") && !/fetch\s*\(|XMLHttpRequest|sendBeacon/.test(healthSrc),
   HS ? HS.PERMISSIONS : null
@@ -732,7 +738,8 @@ const hsRaw = {
   restingHeartRate: [],
   heartRateVariability: [],
   sleep: samRaw.sleep,
-  steps: samRaw.steps
+  steps: samRaw.steps,
+  bloodPressure: []
 };
 let hsGrant = null;
 const hsMock = {
@@ -761,10 +768,10 @@ const res1 = await HS.connectAndSync(st1, { today: SAM_TODAY, now: "2026-12-31T0
 const reqCall = hsCalls.find((c) => c.fn === "requestAuthorization");
 const readTypes = hsCalls.filter((c) => c.fn === "readSamples").map((c) => c.dataType).sort();
 check(
-  "v1.3 모의 Health Connect 14일 동기화: 권한 read 5종·write [] 요청 → 샘플 5종 읽기 → 14일 레코드 머지 → recompute → watchSync 저장",
+  "v1.3 모의 Health Connect 14일 동기화: 권한 read 6종·write [] 요청 → 샘플 6종 읽기 → 14일 레코드 머지 → recompute → watchSync 저장",
   HS.isNative() === true && HS.isSupported() === true && res1.ok === true && res1.received === 14 && res1.inserted === 14 &&
     !!reqCall && JSON.stringify(reqCall.read) === JSON.stringify(HS.READ_TYPES) && JSON.stringify(reqCall.write) === "[]" &&
-    JSON.stringify(readTypes) === JSON.stringify(["heartRate", "heartRateVariability", "restingHeartRate", "sleep", "steps"]) &&
+    JSON.stringify(readTypes) === JSON.stringify(["bloodPressure", "heartRate", "heartRateVariability", "restingHeartRate", "sleep", "steps"]) &&
     st1.records.length === 14 && st1.settings.watchSync && st1.settings.watchSync.received === 14 &&
     st1.settings.watchSync.derivedRhrDays === 14 && st1.settings.watchSync.hrvDays === 0 &&
     st1.records.every((r) => r.device === "galaxy_watch" && r.source === "health_connect" && r.restingHrSource === "derived" && r.rmssd === null),
@@ -878,16 +885,16 @@ check(
   cfgSrc.slice(0, 240)
 );
 check(
-  "v1.3.1 버전 범프: core-engine 1.3.1 · health-sync APP_VERSION 1.3.1 · sw 캐시 pulsenote-v8",
-  C.version === "1.3.1" && healthSrc2.includes("const APP_VERSION = '1.3.1'") &&
-    swSrc.includes("const CACHE = 'pulsenote-v8'") && !swSrc.includes("pulsenote-v7"),
+  "v1.3.2 버전 범프: core-engine 1.3.2 · health-sync APP_VERSION 1.3.2 · sw 캐시 pulsenote-v9",
+  C.version === "1.3.2" && HS.VERSION === "1.3.2" && healthSrc2.includes("const APP_VERSION = '1.3.2'") &&
+    swSrc.includes("const CACHE = 'pulsenote-v9'") && !swSrc.includes("pulsenote-v8"),
   { core: C.version }
 );
 check(
-  "v1.3.1 health-sync rawCounts: 5종 키(heartRate·restingHr·hrv·sleep·steps) · 원시 배열 길이 그대로",
+  "v1.3.2 health-sync rawCounts: 6종 키(heartRate·restingHr·hrv·sleep·steps·bloodPressure) · 원시 배열 길이 그대로",
   typeof HS.rawCounts === "function" &&
     JSON.stringify(HS.rawCounts(hsRaw)) === JSON.stringify({
-      heartRate: hsRaw.heartRate.length, restingHr: 0, hrv: 0, sleep: hsRaw.sleep.length, steps: hsRaw.steps.length
+      heartRate: hsRaw.heartRate.length, restingHr: 0, hrv: 0, sleep: hsRaw.sleep.length, steps: hsRaw.steps.length, bloodPressure: 0
     }),
   typeof HS.rawCounts === "function" ? HS.rawCounts(hsRaw) : null
 );
@@ -897,7 +904,8 @@ check(
     st1.settings.watchSync.lastCounts.heartRate === hsRaw.heartRate.length &&
     st1.settings.watchSync.lastCounts.sleep === hsRaw.sleep.length &&
     st1.settings.watchSync.lastCounts.steps === hsRaw.steps.length &&
-    st1.settings.watchSync.lastCounts.restingHr === 0 && st1.settings.watchSync.lastCounts.hrv === 0,
+    st1.settings.watchSync.lastCounts.restingHr === 0 && st1.settings.watchSync.lastCounts.hrv === 0 &&
+    st1.settings.watchSync.lastCounts.bloodPressure === 0 && st1.settings.watchSync.bpDays === 0,
   { lastCounts: st1.settings.watchSync.lastCounts, summary: res2.counts }
 );
 check(
@@ -913,15 +921,15 @@ check(
     hsGrant = prevGrant;
     const c = st0.settings.watchSync && st0.settings.watchSync.lastCounts;
     return r.ok === true && r.received === 0 && !!c && c.heartRate === 0 && c.restingHr === 0 && c.hrv === 0 &&
-      c.sleep === 0 && c.steps === 0 && !!r.counts && r.counts.heartRate === 0;
+      c.sleep === 0 && c.steps === 0 && c.bloodPressure === 0 && !!r.counts && r.counts.heartRate === 0 && r.counts.bloodPressure === 0;
   })(),
   null
 );
 check(
-  "v1.3.1 설정 카드 항목별 수신 건수(app.js): #watch-counts · countsText(심박·수면·걸음·안정심박·HRV 순서) · lastCounts",
+  "v1.3.2 설정 카드 항목별 수신 건수(app.js): #watch-counts · countsText(심박·수면·걸음·안정심박·HRV·혈압 순서) · lastCounts",
   appSrc.includes('id="watch-counts"') && appSrc.includes("function countsText") && appSrc.includes("lastCounts") &&
     appSrc.includes("'심박 ' + (c.heartRate || 0) + ' · 수면 ' + (c.sleep || 0) + ' · 걸음 ' + (c.steps || 0)") &&
-    appSrc.includes("' · 안정심박 ' + (c.restingHr || 0) + ' · HRV ' + (c.hrv || 0)"),
+    appSrc.includes("' · 안정심박 ' + (c.restingHr || 0) + ' · HRV ' + (c.hrv || 0) + ' · 혈압 ' + (c.bloodPressure || 0)"),
   null
 );
 check(
@@ -946,14 +954,247 @@ check(
 check(
   "v1.3.1 테스트 요약에 개인 식별자·원시 날짜·건강 수치 미포함 (ws.at·ISO 날짜·bpm·sleepMinutes·rmssd 없음) · 서버 전송 0",
   reportFn.length > 200 && !/ws\.at|toISOString|\d{4}-\d{2}-\d{2}/.test(reportFn) &&
-    !/\.bpm|sleepMinutes|rmssd\s*=|bpm:/.test(reportFn) &&
+    !/\.bpm|sleepMinutes|rmssd\s*=|bpm:|systolic|diastolic|mmHg|\.bp\b/.test(reportFn) &&
     !/fetch\s*\(|XMLHttpRequest|sendBeacon/.test(reportFn),
   reportFn.slice(0, 400)
 );
 check(
-  "v1.3.1 스타일: .watch-counts · .watch-empty · .report-fallback · .report-text (css/styles.css)",
-  [".watch-counts", ".watch-empty", ".report-fallback", ".report-text"].every((c) => cssSrc.includes(c)),
+  "v1.3.2 스타일: .watch-counts · .watch-empty · .report-fallback · .report-text · .bp-line (css/styles.css)",
+  [".watch-counts", ".watch-empty", ".report-fallback", ".report-text", ".bp-line"].every((c) => cssSrc.includes(c)),
   null
+);
+
+/* ======================================================================
+ * 8. v1.3.2 — Health Connect 혈압 읽기(READ_BLOOD_PRESSURE) · 비의료 참고용
+ * ==================================================================== */
+check(
+  "v1.3.2 혈압 코어 API 등록: PulseCore.Watch.bpValidPair·summarizeBp·bpText·bpContext",
+  typeof W.bpValidPair === "function" && typeof W.summarizeBp === "function" &&
+    typeof W.bpText === "function" && typeof W.bpContext === "function" &&
+    C.version === "1.3.2" && HS.VERSION === "1.3.2",
+  { core: C.version, hs: HS.VERSION }
+);
+check(
+  "v1.3.2 bpValidPair: 정상(120/80)만 통과 · 역전된 값·범위 밖·비숫자 거부",
+  W.bpValidPair(120, 80) === true && W.bpValidPair(60, 30) === true &&
+    W.bpValidPair(80, 120) === false && W.bpValidPair(300, 80) === false &&
+    W.bpValidPair(120, 160) === false && W.bpValidPair(120, 120) === false &&
+    W.bpValidPair(NaN, 80) === false && W.bpValidPair(120, null) === false,
+  null
+);
+const bpSummary3 = W.summarizeBp([
+  { systolic: 118, diastolic: 76 }, { systolic: 124, diastolic: 82 }, { systolic: 120, diastolic: 80 },
+  { systolic: 90, diastolic: 95 }, { systolic: null, diastolic: 80 }, { systolic: 99, diastolic: 60 }
+]);
+const bpSummary2 = W.summarizeBp([{ systolic: 116, diastolic: 74 }, { systolic: 120, diastolic: 78 }]);
+check(
+  "v1.3.2 summarizeBp: 같은 날 여러 번 → 수축기·이완기 각각 중앙값 · count(유효 횟수) · 범위 밖/역전 샘플 제외 · 빈값 null",
+  !!bpSummary3 && bpSummary3.systolic === 119 && bpSummary3.diastolic === 78 && bpSummary3.count === 4 &&
+    !!bpSummary2 && bpSummary2.systolic === 118 && bpSummary2.diastolic === 76 && bpSummary2.count === 2 &&
+    W.summarizeBp([]) === null && W.summarizeBp(null) === null,
+  { bpSummary3, bpSummary2 }
+);
+check(
+  "v1.3.2 bpText: '혈압 120/80 mmHg (참고)' · 기록 없음/잘못된 값 → '혈압 기록 없음'",
+  W.bpText({ systolic: 120, diastolic: 80, count: 1 }) === "혈압 120/80 mmHg (참고)" &&
+    W.bpText(null) === "혈압 기록 없음" && W.bpText({ systolic: 80, diastolic: 120 }) === "혈압 기록 없음",
+  null
+);
+const bpDay = W.buildDailyRecord({
+  platform: "health_connect", date: "2026-12-31", restingHr: 52, hrvValues: [], sleepMinutes: 400, steps: 5000,
+  bpValues: [{ systolic: 118, diastolic: 76 }, { systolic: 126, diastolic: 82 }, { systolic: 80, diastolic: 90 }],
+  originPackages: ["com.sec.android.app.shealth"]
+});
+check(
+  "v1.3.2 buildDailyRecord: bpValues → bp {systolic 122, diastolic 79, count 2}(중앙값) · bp 없으면 null",
+  bpDay.reason === "ok" && !!bpDay.record.bp && bpDay.record.bp.systolic === 122 && bpDay.record.bp.diastolic === 79 &&
+    bpDay.record.bp.count === 2 && rec0.bp === null &&
+    W.buildDailyRecord({ date: "2026-12-31", restingHr: 52, bp: { systolic: 118, diastolic: 78, count: 3 } }).record.bp.systolic === 118,
+  bpDay.record && bpDay.record.bp
+);
+
+/* 14일 시나리오에 혈압 샘플 추가 — 오늘 2회(118/76, 126/82) → 122/79 count 2 · 어제 1회(120/80) · 나머지 날은 혈압 없음 */
+const bp14Raw = Object.assign({}, samRaw, {
+  bloodPressure: [
+    { dataType: "bloodPressure", value: 118, unit: "mmHg", systolic: 118, diastolic: 76, startDate: "2026-12-31T07:10:00+09:00", endDate: "2026-12-31T07:10:00+09:00", sourceId: "com.sec.android.app.shealth", sourceName: "Samsung Health", deviceType: "watch" },
+    { dataType: "bloodPressure", value: 126, unit: "mmHg", systolic: 126, diastolic: 82, startDate: "2026-12-31T20:30:00+09:00", endDate: "2026-12-31T20:30:00+09:00", sourceId: "com.sec.android.app.shealth", sourceName: "Samsung Health", deviceType: "watch" },
+    { dataType: "bloodPressure", value: 80, unit: "mmHg", systolic: 80, diastolic: 90, startDate: "2026-12-31T21:00:00+09:00", endDate: "2026-12-31T21:00:00+09:00", sourceId: "com.sec.android.app.shealth", deviceType: "watch" },
+    { dataType: "bloodPressure", value: 120, unit: "mmHg", systolic: 120, diastolic: 80, startDate: "2026-12-30T08:00:00+09:00", endDate: "2026-12-30T08:00:00+09:00", sourceId: "com.sec.android.app.shealth", sourceName: "Samsung Health", deviceType: "watch" },
+    { dataType: "bloodPressure", value: 130, unit: "mmHg", systolic: 130, diastolic: 85, startDate: "2026-12-01T08:00:00+09:00", endDate: "2026-12-01T08:00:00+09:00", sourceId: "com.sec.android.app.shealth", deviceType: "watch" }
+  ]
+});
+const bpBuilt = W.buildDailyRecords(bp14Raw, { today: SAM_TODAY, days: 14, utcOffsetMinutes: 540, platform: "health_connect", syncedAt: "2026-12-31T21:30:00+09:00", appVersion: "1.3.2" });
+const bpTodayRec = bpBuilt.records.find((r) => r.date === "2026-12-31");
+const bpYdayRec = bpBuilt.records.find((r) => r.date === "2026-12-30");
+const bpNoneRec = bpBuilt.records.find((r) => r.date === "2026-12-29");
+check(
+  "v1.3.2 buildDailyRecords 14일(혈압 포함): 14일 모두 레코드 · bpDays 2 · 오늘 bp 122/79 count 2 · 어제 120/80 count 1 · 나머지 bp null · 범위 밖(12-01)·역전 샘플 제외",
+  bpBuilt.records.length === 14 && bpBuilt.stats.bpDays === 2 && bpBuilt.stats.received === 14 &&
+    !!bpTodayRec && !!bpTodayRec.bp && bpTodayRec.bp.systolic === 122 && bpTodayRec.bp.diastolic === 79 && bpTodayRec.bp.count === 2 &&
+    !!bpYdayRec && !!bpYdayRec.bp && bpYdayRec.bp.systolic === 120 && bpYdayRec.bp.diastolic === 80 && bpYdayRec.bp.count === 1 &&
+    !!bpNoneRec && bpNoneRec.bp === null &&
+    bpBuilt.records.every((r) => r.bp === null || (r.bp.systolic > 90 && r.bp.diastolic > 60)),
+  { stats: bpBuilt.stats, today: bpTodayRec && bpTodayRec.bp, yday: bpYdayRec && bpYdayRec.bp }
+);
+const bpCmpScores = B.recomputeScores(bpBuilt.records.map((r) => Object.assign({}, r)));
+const bpBaseCheck = B.computePersonalBaseline(bpBuilt.records, "galaxy_watch", { today: SAM_TODAY, windowDays: 14, hrvMetric: "RMSSD" });
+check(
+  "v1.3.2 혈압은 점수·기준선 계산에 쓰지 않음: 같은 데이터의 점수·기준선이 bp 유무와 무관하게 동일",
+  JSON.stringify(bpCmpScores.map((r) => r.score)) === JSON.stringify(samScores.map((r) => r.score)) &&
+    bpBaseCheck.n === samBase.n && bpBaseCheck.bpm.mean === samBase.bpm.mean && bpBaseCheck.hrvN === samBase.hrvN,
+  { bpScores: bpCmpScores.slice(0, 3).map((r) => r.score), samScores: samScores.slice(0, 3).map((r) => r.score) }
+);
+/* mergeDailyRecord — 새 동기화에 혈압이 비어 있으면 이전 혈압을 보존, 새 혈압이 있으면 갱신 */
+const bpprev = Object.assign({}, bpTodayRec, { tags: ["운동"], memo: "산책" });
+const bpNoBpRec = Object.assign({}, rec0, { bp: null, dedupeKey: bpprev.dedupeKey, id: bpprev.id, date: bpprev.date });
+const mergedKeep = W.mergeDailyRecord([bpprev], bpNoBpRec);
+const bpNewRec = Object.assign({}, bpNoBpRec, { bp: { systolic: 116, diastolic: 74, count: 1 } });
+const mergedNew = W.mergeDailyRecord([bpprev], bpNewRec);
+check(
+  "v1.3.2 mergeDailyRecord: 새 레코드에 혈압이 없으면 이전 bp 보존(태그·메모도 보존) · 새 bp가 있으면 갱신",
+  mergedKeep.action === "update" && mergedKeep.records.length === 1 &&
+    JSON.stringify(mergedKeep.records[0].bp) === JSON.stringify(bpprev.bp) &&
+    mergedKeep.records[0].tags[0] === "운동" && mergedKeep.records[0].memo === "산책" &&
+    mergedNew.records[0].bp.systolic === 116 && mergedNew.records[0].bp.diastolic === 74,
+  { keep: mergedKeep.records[0].bp, fresh: mergedNew.records[0].bp }
+);
+/* bpContext — 개인 기록 기반 참고 요약 (최근 14일 평균 대비) */
+const bpCtxRecs = [
+  { date: "2026-12-31", bp: { systolic: 122, diastolic: 79, count: 2 } },
+  { date: "2026-12-30", bp: { systolic: 120, diastolic: 80, count: 1 } },
+  { date: "2026-12-29", bp: { systolic: 118, diastolic: 76, count: 1 } },
+  { date: "2026-12-01", bp: { systolic: 200, diastolic: 100, count: 1 } },
+  { date: "2026-12-28", bp: null }
+];
+const bpCtx = W.bpContext(bpCtxRecs, "2026-12-31", bpCtxRecs[0].bp);
+check(
+  "v1.3.2 bpContext: 최근 14일 평균 120/78 · 오늘 대비 +2/+1 (참고) · 14일 밖(12-01) 제외 · 기록 없으면 null · 금지 표현 0",
+  !!bpCtx && bpCtx.avgSystolic === 120 && bpCtx.avgDiastolic === 78 && bpCtx.n === 3 &&
+    bpCtx.deltaSystolic === 2 && bpCtx.deltaDiastolic === 1 &&
+    bpCtx.text === "내 최근 14일 평균 120/78 mmHg 대비 +2/+1 (참고)" &&
+    W.bpContext([], "2026-12-31", { systolic: 120, diastolic: 80 }) === null &&
+    FORBIDDEN.filter((t) => bpCtx.text.includes(t)).length === 0,
+  bpCtx
+);
+
+/* 모의 Health Connect — 혈압 샘플 포함 14일 동기화 */
+const bpSamplesMock = [
+  { dataType: "bloodPressure", value: 118, unit: "mmHg", systolic: 118, diastolic: 76, startDate: "2026-12-31T07:10:00+09:00", endDate: "2026-12-31T07:10:00+09:00", sourceId: "com.sec.android.app.shealth", sourceName: "Samsung Health", deviceType: "watch", platformId: "bp-1" },
+  { dataType: "bloodPressure", value: 126, unit: "mmHg", systolic: 126, diastolic: 82, startDate: "2026-12-31T20:30:00+09:00", endDate: "2026-12-31T20:30:00+09:00", sourceId: "com.sec.android.app.shealth", sourceName: "Samsung Health", deviceType: "watch", platformId: "bp-2" },
+  { dataType: "bloodPressure", value: 120, unit: "mmHg", systolic: 120, diastolic: 80, startDate: "2026-12-30T08:00:00+09:00", endDate: "2026-12-30T08:00:00+09:00", sourceId: "com.sec.android.app.shealth", sourceName: "Samsung Health", deviceType: "watch", platformId: "bp-3" }
+];
+const bpRawMock = Object.assign({}, hsRaw, { bloodPressure: bpSamplesMock });
+const bpCalls = [];
+const bpMock = {
+  isAvailable: async () => ({ available: true, platform: "android" }),
+  checkAuthorization: async () => ({ readAuthorized: [], readDenied: HS.READ_TYPES.slice(), writeAuthorized: [], writeDenied: [] }),
+  requestAuthorization: async (o) => { bpCalls.push({ fn: "requestAuthorization", read: o.read, write: o.write }); return { readAuthorized: o.read.slice(), readDenied: [], writeAuthorized: [], writeDenied: [] }; },
+  readSamples: async (o) => { bpCalls.push({ fn: "readSamples", dataType: o.dataType, limit: o.limit }); return { samples: bpRawMock[o.dataType] || [] }; },
+  openHealthConnectSettings: async () => {},
+  showPrivacyPolicy: async () => {}
+};
+sandbox.Capacitor = { isNativePlatform: () => true, Plugins: { Health: bpMock } };
+const stBp = mkState();
+const resBp = await HS.connectAndSync(stBp, { today: SAM_TODAY, now: "2026-12-31T21:30:00+09:00", utcOffsetMinutes: 540 });
+sandbox.Capacitor = { isNativePlatform: () => true, Plugins: { Health: hsMock } };
+const stBpToday = stBp.records.find((r) => r.date === SAM_TODAY);
+const stBpYday = stBp.records.find((r) => r.date === "2026-12-30");
+check(
+  "v1.3.2 모의 Health Connect 혈압 14일: read 6종 요청 · bloodPressure readSamples 호출 · lastCounts.bloodPressure 3 · watchSync.bpDays 2 · 레코드 bp 122/79 count 2",
+  resBp.ok === true && resBp.received === 14 &&
+    JSON.stringify(bpCalls.find((c) => c.fn === "requestAuthorization").read) === JSON.stringify(HS.READ_TYPES) &&
+    bpCalls.some((c) => c.fn === "readSamples" && c.dataType === "bloodPressure") &&
+    resBp.counts.bloodPressure === 3 && stBp.settings.watchSync.lastCounts.bloodPressure === 3 &&
+    stBp.settings.watchSync.bpDays === 2 &&
+    !!stBpToday && !!stBpToday.bp && stBpToday.bp.systolic === 122 && stBpToday.bp.diastolic === 79 && stBpToday.bp.count === 2 &&
+    !!stBpYday && !!stBpYday.bp && stBpYday.bp.systolic === 120 && stBpYday.bp.diastolic === 80 && stBpYday.bp.count === 1 &&
+    stBp.records.filter((r) => r.bp).length === 2 &&
+    stBp.records.every((r) => r.source === "health_connect" && r.device === "galaxy_watch"),
+  { res: resBp && { ok: resBp.ok, counts: resBp.counts, stats: resBp.stats }, watchSync: stBp.settings.watchSync, todayBp: stBpToday && stBpToday.bp }
+);
+const resBp2 = await HS.sync(stBp, { today: SAM_TODAY, now: "2026-12-31T22:00:00+09:00", utcOffsetMinutes: 540, raw: bpRawMock });
+check(
+  "v1.3.2 혈압 재동기화 멱등 upsert: 14건 update · bp 유지 · bpDays 2 · 태그 보존",
+  resBp2.ok === true && resBp2.updated === 14 && resBp2.inserted === 0 && stBp.records.length === 14 &&
+    stBp.settings.watchSync.bpDays === 2 &&
+    (stBp.records.find((r) => r.date === SAM_TODAY).bp || {}).systolic === 122 &&
+    stBp.records.find((r) => r.date === SAM_TODAY).tags[0] === "카페인",
+  { ok: resBp2.ok, updated: resBp2.updated, inserted: resBp2.inserted }
+);
+
+/* ---------- v1.3.2 정적 점검 — 권한·매니페스트·문구·UI 배선·버전 ---------- */
+const patchSrc = read("android-shell/patch-android.mjs");
+const keepBlock = (patchSrc.match(/const KEEP_READ = \[([\s\S]*?)\];/) || [])[1] || "";
+const keepReads = Array.from(keepBlock.matchAll(/'(android\.permission\.health\.[A-Z_]+)'/g)).map((m) => m[1]);
+const manifestSnippet = read("android-shell/health-connect/AndroidManifest.permissions.xml");
+const rationaleSrc = read("android-shell/health-connect/HealthConnectPermissionsRationale.md");
+const pkgSrc = JSON.parse(read("android-shell/package.json"));
+const lockSrc = JSON.parse(read("android-shell/package-lock.json"));
+check(
+  "v1.3.2 patch-android KEEP_READ: 읽기 6개(READ_BLOOD_PRESSURE만 추가) · WRITE_ 없음 · patch-android 동적 제거 로직 유지",
+  keepReads.length === 6 && keepReads.includes("android.permission.health.READ_BLOOD_PRESSURE") &&
+    keepReads.every((p) => !/WRITE_/.test(p)) &&
+    JSON.stringify(keepReads.slice(0, 5)) === JSON.stringify([
+      "android.permission.health.READ_HEART_RATE", "android.permission.health.READ_RESTING_HEART_RATE",
+      "android.permission.health.READ_HEART_RATE_VARIABILITY", "android.permission.health.READ_SLEEP", "android.permission.health.READ_STEPS"
+    ]) &&
+    patchSrc.includes('tools:node="remove"') && patchSrc.includes("pluginHealthPerms.filter((p) => !KEEP_READ.includes(p))") &&
+    patchSrc.includes("const stale = new RegExp("),
+  keepReads
+);
+const snippetKeep = Array.from(manifestSnippet.matchAll(/<uses-permission android:name="(android\.permission\.health\.[A-Z_]+)"\s*\/>/g)).map((m) => m[1]);
+check(
+  "v1.3.2 AndroidManifest.permissions.xml: READ_BLOOD_PRESSURE만 허용(허용 6개) · WRITE_* 허용 0(제거 선언만) · READ_BLOOD_PRESSURE 제거 선언 없음",
+  JSON.stringify(snippetKeep.slice().sort()) === JSON.stringify([
+    "android.permission.health.READ_BLOOD_PRESSURE", "android.permission.health.READ_HEART_RATE",
+    "android.permission.health.READ_HEART_RATE_VARIABILITY", "android.permission.health.READ_RESTING_HEART_RATE",
+    "android.permission.health.READ_SLEEP", "android.permission.health.READ_STEPS"
+  ]) && snippetKeep.every((p) => !/WRITE_/.test(p)) &&
+    !/READ_BLOOD_PRESSURE"[^>]*tools:node="remove"/.test(manifestSnippet) &&
+    /WRITE_HEART_RATE" tools:node="remove"/.test(manifestSnippet),
+  snippetKeep
+);
+check(
+  "v1.3.2 권한 사유서·개인정보처리방침: 읽기 6개 · READ_BLOOD_PRESSURE 사유 · 혈압 비의료 참고용 표시",
+  rationaleSrc.includes("읽기 전용 6개") && rationaleSrc.includes("READ_BLOOD_PRESSURE") &&
+    rationaleSrc.includes("수축기/이완기 혈압(mmHg)") &&
+    privSrc.includes("6가지 읽기 권한") && privSrc.includes("READ_BLOOD_PRESSURE") === false &&
+    privSrc.includes("혈압(Blood Pressure") && privSrc.includes("혈압은 비의료 참고용 수치로만 표시하며") &&
+    privSrc.includes(NOTICE),
+  null
+);
+check(
+  "v1.3.2 app.js UI 배선: 홈 #home-bp-line(bpText·bpContext) · 설정 정책 '읽기 권한 6개(... 혈압)' · syncBits '혈압 N일' · 혈압 항목 라벨",
+  appSrc.includes('id="home-bp-line"') && appSrc.includes("PulseCore.Watch.bpText(todayBp)") &&
+    appSrc.includes("PulseCore.Watch.bpContext(S.records, today, todayBp)") &&
+    appSrc.includes("읽기 권한 6개(심박 · 안정시 심박 · HRV · 수면 · 걸음 · 혈압)") &&
+    appSrc.includes("if (ws.bpDays) syncBits.push('혈압 ' + ws.bpDays + '일');") &&
+    appSrc.includes("심박 · 수면 · 걸음 · 혈압을 자동으로 받아와요.") &&
+    appSrc.includes("→ 심박 · 안정시 심박 · HRV · 수면 · 걸음 · 혈압 허용."),
+  null
+);
+check(
+  "v1.3.2 테스트 요약: 혈압은 건수만(bloodPressure 카운트) · systolic/diastolic/mmHg/.bp 미참조 · 버전 1.3.2",
+  reportFn.includes("'항목별 수신: '") && reportFn.includes("countsText(counts)") &&
+    !/systolic|diastolic|mmHg|\.bp\b|bloodPressure/.test(reportFn) &&
+    appSrc.includes("|| '1.3.2'"),
+  null
+);
+check(
+  "v1.3.2 버전·버전표기: android-shell package.json 1.3.2 · package-lock 1.3.2 · README v1.3.2 · READ_BLOOD_PRESSURE 문서화",
+  pkgSrc.version === "1.3.2" && lockSrc.version === "1.3.2" && lockSrc.packages[""].version === "1.3.2" &&
+    srcMap["README.md"].includes("v1.3.2") && srcMap["README.md"].includes("READ_BLOOD_PRESSURE") &&
+    srcMap["README.md"].includes("pulsenote-v9") &&
+    read("android-shell/README.md").includes("v1.3.2") &&
+    srcMap["js/health-sync.js"].includes("'bloodPressure'"),
+  { pkg: pkgSrc.version, lock: lockSrc.version }
+);
+check(
+  "v1.3.2 금지어 목록에 혈압 관련 금지 표현 포함(저혈압·처방) · 프로덕션 파일 히트 0",
+  FORBIDDEN.includes("고혈압") && FORBIDDEN.includes("저혈압") && FORBIDDEN.includes("처방") && FORBIDDEN.includes("진단") &&
+    FORBIDDEN.includes("치료") && FORBIDDEN.includes("판정") &&
+    Object.keys(forbiddenHits).length === 0,
+  forbiddenHits
 );
 
 /* ---------- 요약 ---------- */

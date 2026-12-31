@@ -247,6 +247,18 @@
       watchLineHtml = '<p class="tiny watch-line" id="home-watch-line">' + esc(bits.join(' · ')) + '</p>';
     }
 
+    /* v1.3.2 혈압 참고 1줄 — 오늘 워치 레코드의 혈압(수축기/이완기 중앙값)만 표시.
+       해석·병명 없이 수치와 내 최근 14일 평균 대비 차이만 보여준다. 기록 없으면 '혈압 기록 없음' */
+    const todayWatchRec = (S.records || []).filter(function (r) { return r && r.date === today && isWatchRec(r); })
+      .sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); })[0] || null;
+    const todayBp = todayWatchRec && todayWatchRec.bp ? todayWatchRec.bp : null;
+    let bpLineHtml = '<p class="tiny bp-line" id="home-bp-line">' + esc(PulseCore.Watch.bpText(todayBp));
+    if (todayBp) {
+      const bctx = PulseCore.Watch.bpContext(S.records, today, todayBp);
+      if (bctx && bctx.text) bpLineHtml += ' · ' + esc(bctx.text);
+    }
+    bpLineHtml += '</p>';
+
     /* v1.3 워치 연동 스트립 — 네이티브: 상태+동기화 버튼 / 웹: 안내 1줄 */
     const HS = window.HealthSync;
     const watchNativeOn = !!(HS && HS.isNative());
@@ -378,6 +390,7 @@
       '</div>' +
 
       watchLineHtml +
+      bpLineHtml +
       homeWatchCardHtml +
 
       '<button type="button" class="cta" data-action="go-measure" id="btn-cta-measure">' +
@@ -926,7 +939,7 @@
     return {
       meta: {
         app: 'PulseNote',
-        appVersion: '1.3.1',
+        appVersion: '1.3.2',
         createdAt: new Date().toISOString(),
         source: mode === 'demo' ? 'demo' : 'camera',
         deviceName: dn.name,
@@ -963,7 +976,7 @@
     return {
       app: 'PulseNote',
       kind: 'measure-raw-log',
-      version: '1.3.1',
+      version: '1.3.2',
       exportedAt: new Date().toISOString(),
       meta: M.lastLog.meta,
       samples: M.lastLog.samples
@@ -1354,19 +1367,19 @@
     '갤럭시워치4를 Galaxy Wearable 앱으로 폰과 페어링하고, 삼성헬스(Samsung Health) 앱에서 워치를 연결해요.',
     '삼성헬스 앱 → 오른쪽 위 ⋮ → 설정 → Health Connect(또는 “연결된 서비스 · Health Connect”)로 들어가요.',
     '“Health Connect에 데이터 보내기”를 켜요 (심박 · 수면 · 걸음).',
-    '폰 설정 → Health Connect → 앱 권한 → PulseNote → 심박 · 안정시 심박 · HRV · 수면 · 걸음 허용.',
+    '폰 설정 → Health Connect → 앱 권한 → PulseNote → 심박 · 안정시 심박 · HRV · 수면 · 걸음 · 혈압 허용.',
     '아래 “권한 요청하고 최근 14일 동기화”를 누르면 끝 — 다음부터는 앱을 열 때마다 자동으로 가져와요.'
   ];
 
-  /* v1.3.1 항목별 수신 건수 표시 — 심박 · 수면 · 걸음 · 안정심박 · HRV */
+  /* v1.3.1 항목별 수신 건수 표시 — 심박 · 수면 · 걸음 · 안정심박 · HRV · (v1.3.2) 혈압 */
   function countsText(c) {
     c = c || {};
     return '심박 ' + (c.heartRate || 0) + ' · 수면 ' + (c.sleep || 0) + ' · 걸음 ' + (c.steps || 0) +
-      ' · 안정심박 ' + (c.restingHr || 0) + ' · HRV ' + (c.hrv || 0);
+      ' · 안정심박 ' + (c.restingHr || 0) + ' · HRV ' + (c.hrv || 0) + ' · 혈압 ' + (c.bloodPressure || 0);
   }
   function countsTotal(c) {
     if (!c) return 0;
-    return (c.heartRate || 0) + (c.restingHr || 0) + (c.hrv || 0) + (c.sleep || 0) + (c.steps || 0);
+    return (c.heartRate || 0) + (c.restingHr || 0) + (c.hrv || 0) + (c.sleep || 0) + (c.steps || 0) + (c.bloodPressure || 0);
   }
   function reportFallbackHtml() {
     if (!UI.reportFallback) return '';
@@ -1393,13 +1406,13 @@
       '<ol class="watch-help-list">' + WATCH_STEPS.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>' +
       '<p class="tiny">Health Connect 앱이 없으면 Play 스토어에서 “Health Connect by Android”를 설치해 주세요(Android 14 이상은 기본 내장).</p>' +
       '<p class="tiny">삼성헬스는 HRV(RMSSD) · 안정시 심박을 Health Connect로 보내지 않을 수 있어요. 그때는 수면 중 심박(HR) 기록에서 안정시 심박을 계산(파생)하고, HRV 없이도 휴식심박 · 수면 · 걸음으로 기준선을 만들어요.</p></details>';
-    const policy = '<p class="tiny set-foot" id="watch-policy">건강관리(웰니스) 개인 추적 전용이며, 보험 인수 · 신용 · 고용 판단에 사용되지 않아요. 읽기 권한 5개(심박 · 안정시 심박 · HRV · 수면 · 걸음)만 쓰고 쓰기 권한은 요청하지 않아요.</p>' +
+    const policy = '<p class="tiny set-foot" id="watch-policy">건강관리(웰니스) 개인 추적 전용이며, 보험 인수 · 신용 · 고용 판단에 사용되지 않아요. 읽기 권한 6개(심박 · 안정시 심박 · HRV · 수면 · 걸음 · 혈압)만 쓰고 쓰기 권한은 요청하지 않아요.</p>' +
       '<p class="tiny set-foot">🔒 워치 기록은 이 기기 안에서만 읽고 저장해요. 서버로 보내지 않아요. 제조사 알고리즘 값이에요 — 같은 기기 평균 대비 변화로 봐요.</p>';
 
     if (!native) {
       return '<section class="card set-card" id="watch-card">' +
         '<div class="card-head"><h2>워치 연동 · Health Connect</h2><span class="chip chip-soon" id="watch-chip">Android 앱에서 사용 가능</span></div>' +
-        watchRow('Android · Health Connect', '갤럭시워치4 → 삼성헬스 → Health Connect에서 심박 · 수면 · 걸음을 자동으로 받아와요.', '<span class="chip chip-soon">Android 앱에서 사용 가능</span>', '<div class="tiny watch-when">지금은 웹 버전이라 카메라 30초 체크만 동작해요</div>') +
+        watchRow('Android · Health Connect', '갤럭시워치4 → 삼성헬스 → Health Connect에서 심박 · 수면 · 걸음 · 혈압을 자동으로 받아와요.', '<span class="chip chip-soon">Android 앱에서 사용 가능</span>', '<div class="tiny watch-when">지금은 웹 버전이라 카메라 30초 체크만 동작해요</div>') +
         watchRow('Apple · HealthKit', '아이폰 앱(HealthKit)은 3단계 예정이에요.', '<span class="chip chip-soon">준비 중</span>', '') +
         '<div class="watch-actions">' + REPORT_BTN + '</div>' + reportFallbackHtml() +
         help + policy +
@@ -1433,6 +1446,7 @@
       syncBits.push(ws.hrvDays ? 'HRV ' + ws.hrvDays + '일' : 'HRV 없음(정상)');
       if (ws.sleepDays) syncBits.push('수면 ' + ws.sleepDays + '일');
       if (ws.stepsDays) syncBits.push('걸음 ' + ws.stepsDays + '일');
+      if (ws.bpDays) syncBits.push('혈압 ' + ws.bpDays + '일');
     }
     const lastLine = ws && ws.at
       ? '마지막 동기화 ' + fmtSyncTime(ws.at) + ' · 최근 14일 중 ' + nDays + '일 수신'
@@ -1546,7 +1560,7 @@
         '<p class="tiny">심박 · HRV(간이 RMSSD 추정) 수치는 카메라 맥파를 바탕으로 한 참고용 추정치예요. 같은 자세로 같은 시간에 반복 측정해 추세로 봐 주세요. 2026년 식약처 「의료기기와 개인용 건강관리제품(웰니스) 판단기준」(지침서-0091-03, 2026-02-12 개정)의 비의료 웰니스 범위(맥박 · 수면 등 모니터링과 생활습관 가이드) 안에서 설계했어요.</p>' +
         '<p class="tiny">모든 기록은 이 기기의 브라우저(localStorage)에만 저장되며 외부로 전송되지 않아요. 영상은 저장하지도, 전송하지도 않아요.</p>' +
       '</section>' +
-      '<div class="about tiny">PulseNote v1.3.1 프로토타입 · Android 워치 연동 MVP(Health Connect) · 상단 상태바 safe-area · 항목별 수신 건수 · 테스트 요약 복사 · 실측 보정(최종 품질·선두 워밍업 트림·토스트) · 측정 가이드 · {t, r} 로그 · 60초 모드 · 14일 기준선 온보딩 · 2026-12-31 · 오프라인 지원 PWA</div>';
+      '<div class="about tiny">PulseNote v1.3.2 프로토타입 · Android 워치 연동 MVP(Health Connect) · 혈압 참고 표시(READ_BLOOD_PRESSURE) · 상단 상태바 safe-area · 항목별 수신 건수 · 테스트 요약 복사 · 실측 보정(최종 품질·선두 워밍업 트림·토스트) · 측정 가이드 · {t, r} 로그 · 60초 모드 · 14일 기준선 온보딩 · 2026-12-31 · 오프라인 지원 PWA</div>';
   }
 
   function setDeviceSource(id) {
@@ -1584,6 +1598,7 @@
     if (res.stats && res.stats.derivedRhrDays) bits.push('HR 파생 ' + res.stats.derivedRhrDays + '일');
     bits.push(res.stats && res.stats.hrvDays ? 'HRV ' + res.stats.hrvDays + '일' : 'HRV 없음(정상)');
     if (res.stats && res.stats.sleepDays) bits.push('수면 ' + res.stats.sleepDays + '일');
+    if (res.stats && res.stats.bpDays) bits.push('혈압 ' + res.stats.bpDays + '일');
     return bits.join(' · ');
   }
 
@@ -1655,8 +1670,8 @@
   }
 
   /* =========================================================
-   * v1.3.1 테스트 요약 복사 (A안 · $0 · 서버 0)
-   *   개인 식별자·원시 날짜·건강 수치 없이 점검용 사실만 짧은 텍스트로 복사한다.
+   * v1.3.1 테스트 요약 복사 (A안 · $0 · 서버 0) → v1.3.2 항목별 수신에 혈압 건수 추가
+   *   개인 식별자·원시 날짜·건강 수치 없이 점검용 사실만 짧은 텍스트로 복사한다(혈압은 건수만, mmHg 값은 절대 넣지 않음).
    *   (버전 · 플랫폼 · 기준 기기 · watchSync 상태 · 항목별 수신 건수 · HR 파생 일수 · HRV 유무 · 총 기록 일수 · 에러 코드)
    * ========================================================= */
   function buildTestReport() {
@@ -1673,7 +1688,7 @@
     if (UI.watchLastError) errs.push(String(UI.watchLastError));
     if (UI.watchAvail && UI.watchAvail.available === false && UI.watchAvail.reason) errs.push('avail:' + UI.watchAvail.reason);
     return [
-      'PulseNote v' + ((window.PulseCore && window.PulseCore.version) || '1.3.1') + ' 테스트 요약',
+      'PulseNote v' + ((window.PulseCore && window.PulseCore.version) || '1.3.2') + ' 테스트 요약',
       '플랫폼: ' + (native ? 'android-native' : 'web'),
       '기준 기기: ' + PulseCore.Baseline.normalizeSource(S.settings.deviceSource),
       '워치 연동: ' + (ws ? '동기화됨' : '연결 전') + ' (최근 14일 중 ' + watchDays + '일 수신)',

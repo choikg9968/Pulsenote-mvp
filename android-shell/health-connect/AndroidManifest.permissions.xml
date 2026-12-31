@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.health.READ_HEART_RATE_VARIABILITY" />
     <uses-permission android:name="android.permission.health.READ_SLEEP" />
     <uses-permission android:name="android.permission.health.READ_STEPS" />
+    <!-- v1.3.2: 혈압 읽기 추가(참고용 표시만) — 쓰기 권한은 계속 tools:node="remove" -->
+    <uses-permission android:name="android.permission.health.READ_BLOOD_PRESSURE" />
 
     <!-- 2단계(백그라운드 워커)에서만 추가: READ_HEALTH_DATA_IN_BACKGROUND -->
     <!-- 요청 안 함: READ_HEALTH_DATA_HISTORY(기본 조회 창 30일 > 14일 기준선), WRITE_* 전부 -->
